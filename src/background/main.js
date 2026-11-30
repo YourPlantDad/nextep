@@ -23,6 +23,14 @@ const auth = createAuth({ store });
 const clock = () => Date.now();
 const api = createApi({ tokens: auth, now: clock });
 
+// The welcome page opens once, on a fresh install. Not on updates or browser updates.
+browser.runtime.onInstalled.addListener((details) => {
+  if (details?.reason !== "install") return;
+  browser.tabs
+    .create({ url: browser.runtime.getURL("src/welcome/welcome.html") })
+    .catch((e) => console.error("NextEp:", e));
+});
+
 // Rules from an older version have no address template. They are removed once, when this page
 // starts. Matches and last-seen entries stay, so enabling the site again picks them up.
 async function dropOldRules() {
@@ -158,6 +166,17 @@ async function refreshAllBadges() {
 
 const MATCH_FIELDS = "media_type,num_episodes,start_season";
 
+// The rule the page matched, or the first rule of its website when it matched none.
+// Templates and where the episode comes from only. The website stays out of it.
+function ruleFor(tab, sites) {
+  const rules = sites.filter(isTemplateRule);
+  const found = rules.find((r) => parseTab(tab, [r])) ?? rules.find((r) => hostHasRule(tab.url, [r]));
+  if (!found) return null;
+  const rule = { url: found.url, episodeFrom: found.episodeFrom };
+  if (typeof found.title === "string" && found.title.trim()) rule.title = found.title;
+  return rule;
+}
+
 const handlers = {
   async getState({ url, title }) {
     const settings = await store.getSettings();
@@ -175,6 +194,8 @@ const handlers = {
       teach: page && sample?.host === siteHost(page) ? sample : null,
       mapping: null,
       anime: null,
+      rule: hasRule ? ruleFor({ url, title }, sites) : null,
+      outcome: parsed ? ((await store.getOutcome(parsed.key)) ?? null) : null,
     };
     // The page may have been opened while signed out, so no mapping exists yet.
     if (signedIn && parsed) {

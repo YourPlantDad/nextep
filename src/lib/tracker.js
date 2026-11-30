@@ -12,6 +12,24 @@ const toCandidate = (n) => ({
   numEpisodes: n.num_episodes ?? 0,
 });
 
+const SKIP_CODES = { paused: "on-hold", "exceeds-total": "exceeds-total", "not-ahead": "not-ahead" };
+
+// What the result of recording a step says about the page.
+function stepResult(result) {
+  if (result.pending) return { code: "needs-confirm" };
+  if (result.updated) return { code: "recorded", count: result.count };
+  const code = SKIP_CODES[result.skip];
+  if (code === "exceeds-total") return { code, total: result.numEpisodes };
+  if (code) return { code };
+  return { code: "failed", message: `Not recorded (${result.skip}).` };
+}
+
+// These say little. They don't replace a result for the same episode that says more.
+const WEAK_CODES = new Set(["same-episode", "waiting-for-title", "paused"]);
+const TRANSIENT_CODES = new Set(["signed-out", "paused", "failed", "no-episode", "waiting-for-title"]);
+
+const MESSAGE_MAX = 200;
+
 export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date.now }) {
   const confirmEmitted = new Set();
 
@@ -125,8 +143,8 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
     await recordList(key, plan.body.status ?? current?.status, plan.body.num_watched_episodes, {
       clearRecorded: force,
     });
+    const count = plan.body.num_watched_episodes ?? current?.num_episodes_watched ?? 0;
     if (!silent) {
-      const count = plan.body.num_watched_episodes ?? current?.num_episodes_watched ?? 0;
       if (key && pageEpisode != null) {
         const mapping = await store.getMapping(key);
         if (mapping) {
@@ -143,7 +161,7 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
         context,
       });
     }
-    return { updated: true, numEpisodes, listStatus };
+    return { updated: true, numEpisodes, listStatus, count };
   }
 
   async function resumeNow(key, episode) {
@@ -225,35 +243,97 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
 
   // trigger says what changed: "url" is a bare address change, "title" is a loaded or
   // changed title. The tab title is still the old page's right after an address change.
+  // Stores what a visit came to. A weak result keeps a stronger one for the same episode.
+  // sameAs is the episode to compare, for results that don't carry one.
+  async function noteOutcome(key, outcome, sameAs = outcome.episode) {
+    if (WEAK_CODES.has(outcome.code) && sameAs != null) {
+      const old = await store.getOutcome(key);
+      if (old && old.episode === sameAs && !TRANSIENT_CODES.has(old.code)) return;
+    }
+    await store.setOutcome(key, outcome);
+  }
+
+  // The visit can't tell the episode yet, because the tab title is still the old page's.
+  async function noteWaiting(key, trigger, prev, staleEpisode) {
+    await noteOutcome(
+      key,
+      {
+        at: now(),
+        trigger,
+        source: "title",
+        episode: null,
+        previous: prev?.episode ?? null,
+        code: "waiting-for-title",
+      },
+      staleEpisode ?? null,
+    );
+  }
+
   async function visit(parsed, trigger = "title", context) {
-    // MyAnimeList refused a request a moment ago. Only this automatic path waits.
-    if (now() < api.pausedUntil()) return;
     const { slug, key, titleName, source } = parsed;
+    // The episode this page counts as, and where it came from, for the stored result.
+    const describe = (picked, prev) => ({
+      at: now(),
+      trigger,
+      source: picked.episode == null ? "none" : picked.fromTitle ? "title" : "url",
+      episode: picked.episode ?? null,
+      previous: prev?.episode ?? null,
+    });
+
+    // MyAnimeList refused a request a moment ago. Only this automatic path waits.
+    if (now() < api.pausedUntil()) {
+      if (source !== "none") {
+        const picked = pickEpisode(parsed, 0);
+        const stale = picked.fromTitle && trigger === "url";
+        const shown = stale ? { episode: null, fromTitle: true } : picked;
+        const prev = await store.getLastSeen(key);
+        await noteOutcome(
+          key,
+          { ...describe(shown, prev), code: "paused", until: api.pausedUntil() },
+          picked.episode,
+        );
+      }
+      return;
+    }
     if (source === "none") {
       // Nothing to count. Just make sure the show has a mapping.
       if (await store.isSignedIn()) {
         await ensureMappingNow(key, slug, trigger === "title" ? titleName : null);
       }
+      await noteOutcome(key, { ...describe({ episode: null }, null), code: "no-episode" });
       return;
     }
-    if (source === "title" && trigger === "url") return;
+    const prev = await store.getLastSeen(key);
+    if (source === "title" && trigger === "url") {
+      await noteWaiting(key, trigger, prev, parsed.titleEpisode);
+      return;
+    }
 
     const known = await store.getMapping(key);
     const total = known?.malId ? (known.numEpisodes ?? 0) : 0;
-    const { episode, fromTitle } = pickEpisode(parsed, total);
+    const picked = pickEpisode(parsed, total);
+    const { episode, fromTitle } = picked;
     if (episode === null || episode === undefined) {
       // Unknown episode: record nothing, but the title can still name the show.
       if (source === "url" && trigger === "title" && !known && (await store.isSignedIn())) {
         await ensureMappingNow(key, slug, titleName);
       }
+      if (fromTitle && trigger === "url") await noteWaiting(key, trigger, prev, null);
+      else await noteOutcome(key, { ...describe(picked, prev), code: "no-episode" });
       return;
     }
-    if (fromTitle && trigger === "url") return;
+    if (fromTitle && trigger === "url") {
+      await noteWaiting(key, trigger, prev, episode);
+      return;
+    }
 
-    const prev = await store.getLastSeen(key);
     await store.setLastSeen(key, { episode, at: now() });
+    const record = (code, extra) => noteOutcome(key, { ...describe(picked, prev), code, ...extra });
     try {
-      if (!(await store.isSignedIn())) return;
+      if (!(await store.isSignedIn())) {
+        await record("signed-out");
+        return;
+      }
       const step = Boolean(prev) && episode === prev.episode + 1;
       if (!known) {
         // With a title template, the title that follows the page load names the show better.
@@ -263,11 +343,23 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
           await ensureMappingNow(key, slug, trigger === "title" ? titleName : null);
         }
       }
-      if (step) await markWatched(key, prev.episode, { pageEpisode: episode, context });
+      if (step) {
+        const { code, ...extra } = stepResult(
+          await markWatched(key, prev.episode, { pageEpisode: episode, context }),
+        );
+        await record(code, extra);
+      } else {
+        await record(!prev ? "first-visit" : episode === prev.episode ? "same-episode" : "not-next");
+      }
     } catch (e) {
       // The step wasn't recorded, so the next event for this page has to count as one again.
       if (prev) await store.setLastSeen(key, prev);
       else await store.clearLastSeen(key);
+      try {
+        await record("failed", { message: String(e?.message ?? e).slice(0, MESSAGE_MAX) });
+      } catch {
+        // The original error matters more.
+      }
       throw e;
     }
   }
@@ -286,7 +378,13 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
       confirmed: true,
       candidates: [],
     });
-    if (existing?.pendingEpisode) return applyProgressNow(node.id, existing.pendingEpisode, { key, silent: true });
+    if (existing?.pendingEpisode) {
+      const result = await applyProgressNow(node.id, existing.pendingEpisode, { key, silent: true });
+      // The page was waiting for this choice, so its result is known now.
+      const old = await store.getOutcome(key);
+      if (old?.code === "needs-confirm") await store.setOutcome(key, { ...old, at: now(), ...stepResult(result) });
+      return result;
+    }
     return null;
   }
 

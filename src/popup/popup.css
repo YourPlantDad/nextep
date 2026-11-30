@@ -154,3 +154,15 @@ select {
 code {
   overflow-wrap: anywhere;
 }
+
+details.happened {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+details.happened > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}

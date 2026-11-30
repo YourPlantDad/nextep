@@ -734,3 +734,228 @@ test("applyProgress from the popup still calls the API during a pause", async ()
   assert.equal(env.patches.length, 1);
   assert.equal(env.patches[0].body.num_watched_episodes, 6);
 });
+
+// What the last visit came to, as it is stored for the popup.
+const outcomeOf = (env, key = JJK_KEY) => env.store.getOutcome(key);
+
+test("outcome: recorded, with the episode, the one before it and how many were written", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4));
+  await env.tracker.handleVisit(visit(JJK, 5));
+  assert.deepEqual(await outcomeOf(env), {
+    at: 42,
+    trigger: "title",
+    source: "url",
+    episode: 5,
+    previous: 4,
+    code: "recorded",
+    count: 4,
+  });
+});
+
+test("outcome: first-visit", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4), "url");
+  assert.deepEqual(await outcomeOf(env), {
+    at: 42,
+    trigger: "url",
+    source: "url",
+    episode: 4,
+    previous: null,
+    code: "first-visit",
+  });
+});
+
+test("outcome: same-episode", async () => {
+  const env = jjkEnv();
+  // The episode was seen before, with no result stored for it.
+  await env.store.setLastSeen(JJK_KEY, { episode: 4, at: 1 });
+  await env.tracker.handleVisit(visit(JJK, 4));
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "same-episode");
+  assert.equal(outcome.episode, 4);
+  assert.equal(outcome.previous, 4);
+});
+
+test("outcome: not-next", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4));
+  await env.tracker.handleVisit(visit(JJK, 7));
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "not-next");
+  assert.equal(outcome.episode, 7);
+  assert.equal(outcome.previous, 4);
+});
+
+test("outcome: not-ahead", async () => {
+  const env = jjkEnv({ status: "watching", num_episodes_watched: 10 });
+  await env.tracker.handleVisit(visit(JJK, 4));
+  await env.tracker.handleVisit(visit(JJK, 5));
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "not-ahead");
+  assert.equal(outcome.episode, 5);
+  assert.equal(outcome.previous, 4);
+});
+
+test("outcome: on-hold", async () => {
+  const env = jjkEnv({ status: "on_hold", num_episodes_watched: 3 });
+  await env.tracker.handleVisit(visit(JJK, 4));
+  await env.tracker.handleVisit(visit(JJK, 5));
+  assert.equal((await outcomeOf(env)).code, "on-hold");
+});
+
+test("outcome: exceeds-total carries the total", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 24));
+  await env.tracker.handleVisit(visit(JJK, 25));
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "exceeds-total");
+  assert.equal(outcome.total, 23);
+  assert.equal(outcome.previous, 24);
+  assert.deepEqual(env.patches, []);
+});
+
+test("outcome: needs-confirm, and choosing the anime settles it", async () => {
+  const env = fooBar();
+  const key = "example.tv|foo-bar";
+  await env.tracker.handleVisit(visit("foo-bar", 4));
+  await env.tracker.handleVisit(visit("foo-bar", 5));
+  assert.equal((await outcomeOf(env, key)).code, "needs-confirm");
+  await env.tracker.selectMapping(key, 2);
+  const outcome = await outcomeOf(env, key);
+  assert.equal(outcome.code, "recorded");
+  assert.equal(outcome.count, 4);
+  assert.equal(outcome.episode, 5);
+});
+
+// A rule that reads the episode from the tab title only.
+const TITLE_RULE = {
+  host: "example.tv",
+  url: "/watch/{show}",
+  title: "{show} Episode {episode}{anything}",
+  episodeFrom: "title",
+};
+const titlePage = (title) => tab(TITLE_RULE, `https://example.tv/watch/${JJK}`, title);
+
+test("outcome: no-episode when the page matched but gave no usable number", async () => {
+  const rule = {
+    host: "h.example",
+    url: "/watch/{show}?ep={episode}",
+    title: "{show} Episode {episode}{anything}",
+    episodeFrom: "url",
+  };
+  const key = "h.example|tokyo-revengers-10486";
+  const env = setup();
+  await env.store.setMapping(key, { malId: 9, title: "Tokyo Revengers", numEpisodes: 13, confirmed: true, candidates: [] });
+  const parsed = tab(rule, "https://h.example/watch/tokyo-revengers-10486?ep=149945", "Loading");
+  await env.tracker.handleVisit(parsed, "title");
+  const outcome = await outcomeOf(env, key);
+  assert.equal(outcome.code, "no-episode");
+  assert.equal(outcome.episode, null);
+  // On a bare address change the title can't say yet, so this waits instead.
+  await env.tracker.handleVisit(parsed, "url");
+  assert.equal((await outcomeOf(env, key)).code, "waiting-for-title");
+});
+
+test("outcome: waiting-for-title on an address change when the title holds the episode", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(titlePage("Jujutsu Kaisen 2nd Season Episode 4"), "url");
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "waiting-for-title");
+  assert.equal(outcome.trigger, "url");
+  assert.equal(outcome.episode, null);
+  assert.equal(await env.store.getLastSeen(JJK_KEY), undefined);
+});
+
+test("outcome: signed-out", async () => {
+  const env = setup({ signedIn: false });
+  await env.tracker.handleVisit(visit(JJK, 4));
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "signed-out");
+  assert.equal(outcome.episode, 4);
+});
+
+test("outcome: paused while MyAnimeList is refusing, with the time it ends", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4));
+  env.pause.until = 100;
+  await env.tracker.handleVisit(visit(JJK, 5));
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "paused");
+  assert.equal(outcome.until, 100);
+  assert.equal(outcome.episode, 5);
+  assert.equal(outcome.previous, 4);
+});
+
+test("outcome: failed keeps the message and still restores the last-seen episode", async () => {
+  const env = setup({ searchResults: { "foo bar": new TypeError("network is down") } });
+  const key = "example.tv|foo-bar";
+  await assert.rejects(env.tracker.handleVisit(visit("foo-bar", 1)), /network is down/);
+  const outcome = await outcomeOf(env, key);
+  assert.equal(outcome.code, "failed");
+  assert.equal(outcome.message, "network is down");
+  assert.equal(outcome.episode, 1);
+  assert.equal(await env.store.getLastSeen(key), undefined);
+});
+
+test("outcome: no-episode for a rule with no episode source", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, null));
+  assert.equal((await outcomeOf(env)).code, "no-episode");
+});
+
+test("outcome: a recorded step is not replaced by the same episode seen again", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4));
+  await env.tracker.handleVisit(visit(JJK, 5));
+  await env.tracker.handleVisit(visit(JJK, 5), "url");
+  await env.tracker.handleVisit(visit(JJK, 5), "title");
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "recorded");
+  assert.equal(outcome.count, 4);
+
+  // The next episode is a different page, so it does replace it.
+  await env.tracker.handleVisit(visit(JJK, 6));
+  assert.equal((await outcomeOf(env)).episode, 6);
+});
+
+test("outcome: waiting-for-title never replaces a result for the same episode", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(titlePage("Jujutsu Kaisen 2nd Season Episode 4"), "title");
+  assert.equal((await outcomeOf(env)).code, "first-visit");
+  // The address changes while the tab title is still episode 4's.
+  await env.tracker.handleVisit(titlePage("Jujutsu Kaisen 2nd Season Episode 4"), "url");
+  const outcome = await outcomeOf(env);
+  assert.equal(outcome.code, "first-visit");
+  assert.equal(outcome.episode, 4);
+});
+
+test("outcome: a paused visit keeps a recorded result for the same episode", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4));
+  await env.tracker.handleVisit(visit(JJK, 5));
+  env.pause.until = 100;
+  await env.tracker.handleVisit(visit(JJK, 5), "title");
+  assert.equal((await outcomeOf(env)).code, "recorded");
+});
+
+test("outcome: only the 30 most recently written shows are kept", async () => {
+  const { store } = setup();
+  for (let i = 0; i < 35; i++) await store.setOutcome(`example.tv|show-${i}`, { code: "first-visit", episode: i });
+  // Writing an old show again makes it the newest.
+  await store.setOutcome("example.tv|show-5", { code: "same-episode", episode: 5 });
+  await store.setOutcome("example.tv|show-35", { code: "first-visit", episode: 35 });
+  assert.equal((await store.getOutcome("example.tv|show-5")).code, "same-episode");
+  assert.equal(await store.getOutcome("example.tv|show-0"), undefined);
+  assert.equal(await store.getOutcome("example.tv|show-6"), undefined);
+  assert.equal((await store.getOutcome("example.tv|show-7")).episode, 7);
+  assert.equal((await store.getOutcome("example.tv|show-35")).episode, 35);
+});
+
+test("clearListState drops every outcome", async () => {
+  const env = jjkEnv();
+  await env.tracker.handleVisit(visit(JJK, 4));
+  assert.ok(await outcomeOf(env));
+  await env.tracker.clearListState();
+  assert.equal(await outcomeOf(env), undefined);
+});

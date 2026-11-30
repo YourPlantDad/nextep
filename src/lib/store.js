@@ -5,7 +5,9 @@ export const DEFAULT_SETTINGS = {
   sites: DEFAULT_RULES,
 };
 
-const LIST_FIELDS = ["listStatus", "paused", "pausedEpisode", "lastRecorded", "pendingEpisode"];
+const MAX_OUTCOMES = 30;
+
+const LIST_FIELDS =["listStatus", "paused", "pausedEpisode", "lastRecorded", "pendingEpisode"];
 
 export function createStore(area) {
   const storage = () => area ?? browser.storage.local;
@@ -49,8 +51,19 @@ export function createStore(area) {
       delete map[key];
       await storage().set({ lastSeen: map });
     },
+    getOutcome: (key) => readMap("outcomes", key),
+    // Keeps the most recently written shows. Writing a show again makes it the newest.
+    async setOutcome(key, outcome) {
+      const map = (await read("outcomes")) ?? {};
+      delete map[key];
+      map[key] = outcome;
+      const keys = Object.keys(map);
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_OUTCOMES))) delete map[old];
+      await storage().set({ outcomes: map });
+    },
     // Drops what was read from one account's list. Which anime a show is stays.
     async clearListState() {
+      await storage().remove("outcomes");
       const map = await read("mappings");
       if (!map) return;
       for (const mapping of Object.values(map)) {
