@@ -24,6 +24,8 @@ NextEp needs Firefox 140 or later.
 
 Get it from [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/nextep/). Click "Add to Firefox". It updates by itself from then on.
 
+If you installed a release file before, install from addons.mozilla.org on top of it. You stay signed in and your settings stay.
+
 The files Mozilla signed are also on the [releases page](https://github.com/YourPlantDad/nextep/releases), if you'd rather install one by hand. Open the release in Firefox and click the `.xpi` file under "Assets". Installed that way, NextEp doesn't update by itself.
 
 To run it from the source files instead, see [DEVELOPING.md](DEVELOPING.md).
