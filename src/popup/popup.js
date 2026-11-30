@@ -1,6 +1,7 @@
 import { REPO_URL } from "../lib/config.js";
 import { pickEpisode } from "../lib/url-parser.js";
 import { isLastEpisode, isPaused, LIST_STATUSES } from "../lib/progress.js";
+import { bugReportText, describeOutcome } from "../lib/outcome.js";
 
 const app = document.getElementById("app");
 const errorLine = document.getElementById("error");
@@ -26,6 +27,11 @@ let learned = null;
 let confirmingRemove = false;
 // Set when the popup opened by itself right after an episode was recorded.
 let justRecorded = null;
+// The "What happened on this page" section keeps its state when the popup repaints.
+let detailsOpen = false;
+let copied = false;
+let copiedTimer = null;
+let browserLabel = "";
 
 const RECORDED_MAX_AGE_MS = 5000;
 const AUTO_CLOSE_MS = 4000;
@@ -380,6 +386,87 @@ function renderUntracked(s) {
   return nodes;
 }
 
+// The browser's name and version, for a bug report.
+async function readBrowser() {
+  try {
+    const info = await browser.runtime.getBrowserInfo();
+    return `${info.name} ${info.version}`;
+  } catch {
+    const found = /(Firefox|Waterfox)\/([\d.]+)/.exec(navigator.userAgent);
+    return found ? `${found[1]} ${found[2]}` : "";
+  }
+}
+
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = el("textarea", { value: text });
+    document.body.append(area);
+    area.select();
+    const done = document.execCommand("copy");
+    area.remove();
+    if (!done) throw new Error("Copying failed.");
+  }
+}
+
+async function copyDetails(s) {
+  const text = bugReportText({
+    version: browser.runtime.getManifest().version,
+    browser: browserLabel,
+    rule: s.rule,
+    url: tabUrl,
+    title: tabTitle,
+    parsed: s.parsed,
+    outcome: s.outcome,
+    total: s.anime?.numEpisodes || s.mapping?.numEpisodes || 0,
+  });
+  try {
+    await writeClipboard(text);
+  } catch {
+    error = "Couldn't copy the details.";
+    paint();
+    return;
+  }
+  copied = true;
+  paint();
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => {
+    copied = false;
+    paint();
+  }, 3000);
+}
+
+function readLine(s) {
+  const total = s.anime?.numEpisodes || s.mapping?.numEpisodes || 0;
+  const { episode, fromTitle } = pickEpisode(s.parsed, total);
+  if (episode === null || episode === undefined) return "Read from this page: no episode number";
+  return `Read from this page: episode ${episode} (from the ${fromTitle ? "tab title" : "address"})`;
+}
+
+// A collapsed section that says what was read from the page and why the last visit did or
+// didn't record anything, with a button that copies the details for a bug report.
+function happenedSection(s) {
+  const lines = s.parsed
+    ? [el("p", { textContent: readLine(s) }), el("p", { textContent: describeOutcome(s.outcome) })]
+    : [el("p", { textContent: "This page's address doesn't match the rule for this website." })];
+  const details = el(
+    "details",
+    { className: "happened", open: detailsOpen },
+    el("summary", { textContent: "What happened on this page" }),
+    ...lines,
+    button("Copy details for a bug report", () => copyDetails(s)),
+    ...(copied
+      ? [el("p", { className: "muted", textContent: "Copied. Paste it into your report." })]
+      : []),
+    el("p", { className: "muted", textContent: "The website's name is left out." }),
+  );
+  details.addEventListener("toggle", () => {
+    detailsOpen = details.open;
+  });
+  return details;
+}
+
 function paint() {
   errorLine.hidden = !error;
   errorLine.textContent = error;
@@ -399,6 +486,10 @@ function paint() {
   } else if (!state.parsed) nodes = renderUntracked(state);
   else if (state.mapping?.confirmed && state.mapping.malId) nodes = renderConfirmed(state);
   else nodes = renderUnconfirmed(state);
+
+  if (state.signedIn && (state.parsed || (state.hostHasRule && /^https?:/i.test(tabUrl)))) {
+    nodes.push(happenedSection(state));
+  }
 
   if (learned) nodes.unshift(...renderLearned());
 
@@ -436,6 +527,7 @@ document.getElementById("footer").append(
 const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
 tabUrl = tab?.url ?? "";
 tabTitle = tab?.title ?? "";
+browserLabel = await readBrowser();
 await readJustRecorded();
 await load();
 if (justRecorded && justRecorded.key === state?.parsed?.key) closeSoon();

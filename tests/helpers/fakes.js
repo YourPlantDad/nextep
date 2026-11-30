@@ -3,12 +3,12 @@
 const clone = (v) => (v === undefined ? v : structuredClone(v));
 
 // A fake `browser` global. Only what main.js and the libs it imports touch.
-export function createBrowser({ storage = {}, tabs = [], windows = [] } = {}) {
+export function createBrowser({ storage = {}, tabs = [], windows = [], version = "0.0.0-test" } = {}) {
   const data = clone(storage);
   const tabMap = new Map(tabs.map((t) => [t.id, t]));
   const windowMap = new Map(windows.map((w) => [w.id, w]));
-  const calls = { badgeText: [], badgeColor: [], openPopup: [] };
-  const listeners = { onUpdated: [], onMessage: [] };
+  const calls = { badgeText: [], badgeColor: [], openPopup: [], tabsCreate: [] };
+  const listeners = { onUpdated: [], onMessage: [], onInstalled: [] };
   const behavior = { openPopupFails: false };
   const redirectUrl = "https://redirect.example.test/cb";
 
@@ -45,6 +45,10 @@ export function createBrowser({ storage = {}, tabs = [], windows = [] } = {}) {
         if (!tabMap.has(id)) throw new Error(`Invalid tab ID: ${id}`);
         return clone(tabMap.get(id));
       },
+      async create(details) {
+        calls.tabsCreate.push(clone(details));
+        return { id: 1000 + calls.tabsCreate.length, ...clone(details) };
+      },
     },
     windows: {
       async get(id) {
@@ -56,6 +60,15 @@ export function createBrowser({ storage = {}, tabs = [], windows = [] } = {}) {
         addListener(fn) {
           listeners.onMessage.push(fn);
         },
+      },
+      onInstalled: {
+        addListener(fn) {
+          listeners.onInstalled.push(fn);
+        },
+      },
+      getManifest: () => ({ version }),
+      async getBrowserInfo() {
+        return { name: "Firefox", vendor: "Mozilla", version: "153.0", buildID: "0" };
       },
       getURL: (path) => `moz-extension://fake-id/${String(path).replace(/^\//, "")}`,
     },

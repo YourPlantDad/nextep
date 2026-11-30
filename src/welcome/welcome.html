@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Welcome to NextEp</title>
+    <link rel="stylesheet" href="welcome.css">
+  </head>
+  <body>
+    <main>
+      <h1>Welcome to NextEp</h1>
+      <p>
+        NextEp raises your MyAnimeList watched-episode count when you go from one episode to the
+        next on a website you've enabled.
+      </p>
+
+      <ol>
+        <li>
+          <h2>Sign in to MyAnimeList.</h2>
+          <p>
+            On sites you enable, NextEp searches MyAnimeList for the show name from the episode page,
+            and reads and updates your list under your own sign-in. Nothing goes to the developer.
+            <a id="privacy" target="_blank" rel="noopener">Privacy policy</a>
+          </p>
+          <p class="muted">Signing in means you accept this privacy policy.</p>
+          <div class="row">
+            <button id="auth" type="button" class="primary"></button>
+            <span id="status" class="muted"></span>
+          </div>
+          <p id="error" role="alert" hidden></p>
+        </li>
+        <li>
+          <h2>Open an episode on the website you watch on and click the NextEp button in the toolbar.</h2>
+          <p>If the popup offers "Enable on …", click it.</p>
+          <p>
+            If it doesn't, you can teach NextEp the website with two episodes. Open episode 1 and
+            click "This is episode 1", then open episode 2 and click "This is episode 2".
+          </p>
+        </li>
+        <li>
+          <h2>Watch. When you go to the next episode, the one before it gets recorded.</h2>
+        </li>
+      </ol>
+
+      <p>Want to try it first? There's a demo site with episode pages and no video: <a id="demo" target="_blank" rel="noopener"></a></p>
+      <p class="muted">You can open this page again from the settings.</p>
+    </main>
+    <script type="module" src="welcome.js"></script>
+  </body>
+</html>

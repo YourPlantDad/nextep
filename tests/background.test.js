@@ -81,7 +81,7 @@ test("an unknown message type returns an error and does not throw", async () => 
 
 test("every message type sent by the popup and settings page has a handler", async () => {
   const types = new Set();
-  for (const file of ["src/popup/popup.js", "src/options/options.js"]) {
+  for (const file of ["src/popup/popup.js", "src/options/options.js", "src/welcome/welcome.js"]) {
     const text = readFileSync(ROOT + file, "utf8");
     for (const m of text.matchAll(/send\(\s*\{\s*type:\s*"(\w+)"/g)) types.add(m[1]);
   }
@@ -570,6 +570,66 @@ test("enableSite stores an address template rule and records the page", async ()
   assert.equal(env.data.lastSeen[`${HOST}|my-show-123`].episode, 4);
   const bad = await env.send({ type: "enableSite", url: `https://${HOST}/about` });
   assert.equal(bad.ok, false);
+});
+
+test("a fresh install opens the welcome page in a new tab", async () => {
+  const env = await boot();
+  assert.equal(env.listeners.onInstalled.length, 1);
+  await env.listeners.onInstalled[0]({ reason: "install" });
+  assert.deepEqual(env.calls.tabsCreate, [{ url: "moz-extension://fake-id/src/welcome/welcome.html" }]);
+});
+
+test("an update or a browser update does not open the welcome page", async () => {
+  const env = await boot();
+  for (const reason of ["update", "browser_update", "shared_module_update"]) {
+    await env.listeners.onInstalled[0]({ reason });
+  }
+  assert.deepEqual(env.calls.tabsCreate, []);
+});
+
+test("getState returns the last outcome and the rule for a tracked page, and no website", async () => {
+  const env = await boot({ settings: { openOnRecord: false } });
+  await stepTo5(env, page(watchUrl(5)));
+  const state = await env.send({ type: "getState", url: watchUrl(5), title: "" });
+  assert.equal(state.ok, true);
+  assert.equal(state.outcome.code, "recorded");
+  assert.equal(state.outcome.episode, 5);
+  assert.equal(state.outcome.previous, 4);
+  assert.equal(state.outcome.count, 4);
+  assert.deepEqual(state.rule, { url: "/watch/{show}/ep-{episode}", episodeFrom: "url" });
+});
+
+test("getState includes the title template of the matching rule", async () => {
+  const env = await boot({ sites: [TITLE_RULE] });
+  const state = await env.send({ type: "getState", url: `https://${HOST}/watch/my-show`, title: "My Show Episode 3" });
+  assert.deepEqual(state.rule, {
+    url: "/watch/{show}",
+    title: "{show} Episode {episode}{anything}",
+    episodeFrom: "title",
+  });
+  assert.equal(state.outcome, null);
+});
+
+test("getState gives the rule of the website for a page that doesn't match it", async () => {
+  const env = await boot();
+  const state = await env.send({ type: "getState", url: `https://${HOST}/about`, title: "About" });
+  assert.equal(state.parsed, null);
+  assert.equal(state.hostHasRule, true);
+  assert.equal(state.outcome, null);
+  assert.deepEqual(state.rule, { url: "/watch/{show}/ep-{episode}", episodeFrom: "url" });
+
+  const elsewhere = await env.send({ type: "getState", url: "https://other.example.test/", title: "" });
+  assert.equal(elsewhere.rule, null);
+});
+
+test("signOut clears the stored outcomes", async () => {
+  const env = await boot({ settings: { openOnRecord: false } });
+  await stepTo5(env, page(watchUrl(5)));
+  assert.ok(env.data.outcomes[KEY]);
+  assert.equal((await env.send({ type: "signOut" })).ok, true);
+  assert.equal(env.data.outcomes, undefined);
+  const state = await env.send({ type: "getState", url: watchUrl(5), title: "" });
+  assert.equal(state.outcome, null);
 });
 
 test("a search that MyAnimeList rejects gets a plain message", async () => {
