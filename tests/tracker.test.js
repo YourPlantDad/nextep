@@ -959,3 +959,43 @@ test("clearListState drops every outcome", async () => {
   await env.tracker.clearListState();
   assert.equal(await outcomeOf(env), undefined);
 });
+
+test("setScore sends only the score, records nothing and emits nothing", async () => {
+  const { tracker, store, patches, events } = jjkEnv({ status: "watching", num_episodes_watched: 5 });
+  await tracker.handleVisit(visit(JJK, 1));
+  events.length = 0;
+  const before = await store.getMapping(JJK_KEY);
+  const res = await tracker.setScore(JJK_KEY, 8);
+  assert.equal(res.updated, true);
+  assert.deepEqual(patches, [{ id: 51009, body: { score: 8 } }]);
+  assert.deepEqual(events, []);
+  assert.deepEqual(await store.getMapping(JJK_KEY), before);
+  await tracker.setScore(JJK_KEY, 0);
+  assert.deepEqual(patches[1].body, { score: 0 });
+});
+
+test("setScore rejects anything but a whole number from 0 to 10", async () => {
+  const { tracker, patches } = jjkEnv({ status: "watching", num_episodes_watched: 5 });
+  await tracker.handleVisit(visit(JJK, 1));
+  for (const bad of [11, -1, 2.5, "7", null, undefined, NaN]) {
+    await assert.rejects(tracker.setScore(JJK_KEY, bad), /whole number from 0 to 10/, String(bad));
+  }
+  assert.equal(patches.length, 0);
+});
+
+test("setScore refuses when the anime isn't on the list, and sends nothing", async () => {
+  const { tracker, patches } = jjkEnv();
+  await tracker.handleVisit(visit(JJK, 1));
+  await assert.rejects(tracker.setScore(JJK_KEY, 5), /Add the anime to your list first\./);
+  assert.equal(patches.length, 0);
+});
+
+test("setScore goes through the queue like the other entries", async () => {
+  const { tracker, patches, store } = jjkEnv({ status: "watching", num_episodes_watched: 5 });
+  const first = tracker.handleVisit(visit(JJK, 1));
+  // Queued behind the visit, which creates the mapping it needs.
+  const score = tracker.setScore(JJK_KEY, 9);
+  await Promise.all([first, score]);
+  assert.deepEqual(patches, [{ id: 51009, body: { score: 9 } }]);
+  assert.ok(await store.getMapping(JJK_KEY));
+});

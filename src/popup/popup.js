@@ -2,6 +2,7 @@ import { REPO_URL } from "../lib/config.js";
 import { pickEpisode } from "../lib/url-parser.js";
 import { isLastEpisode, isPaused, LIST_STATUSES } from "../lib/progress.js";
 import { bugReportText, describeOutcome } from "../lib/outcome.js";
+import { recordedSentence } from "../lib/shortcut.js";
 
 const app = document.getElementById("app");
 const errorLine = document.getElementById("error");
@@ -187,6 +188,38 @@ function statusSelect(key, listStatus, disabled) {
   return el("label", { className: "field" }, "Status", select);
 }
 
+const SCORE_LABELS = [
+  "No score",
+  "Appalling",
+  "Horrible",
+  "Very bad",
+  "Bad",
+  "Average",
+  "Fine",
+  "Good",
+  "Very good",
+  "Great",
+  "Masterpiece",
+];
+
+// A score of 0 means no score.
+function scoreSelect(key, listStatus, disabled) {
+  const select = el("select", {
+    disabled,
+    onchange: (e) => act(() => send({ type: "setScore", key, score: Number(e.target.value) })),
+  });
+  select.append(new Option(SCORE_LABELS[0], "0"));
+  for (let score = 10; score >= 1; score--) {
+    select.append(new Option(`${score} ${SCORE_LABELS[score]}`, String(score)));
+  }
+  select.value = String(listStatus.score ?? 0);
+  const nodes = [el("label", { className: "field" }, "Score", select)];
+  if (listStatus.status === "completed" && !listStatus.score) {
+    nodes.push(el("p", { className: "muted", textContent: "Finished it? Give it a score." }));
+  }
+  return nodes;
+}
+
 function removeConfirm(s, key) {
   return [
     el("p", {
@@ -275,6 +308,7 @@ function renderConfirmed(s) {
     noData
       ? el("p", { className: "muted", textContent: "List status: unknown" })
       : statusSelect(key, s.anime.listStatus, busy),
+    ...(s.anime?.listStatus ? scoreSelect(key, s.anime.listStatus, busy) : []),
     ...(confirmingRemove && s.anime?.listStatus
       ? removeConfirm(s, key)
       : [
@@ -493,8 +527,9 @@ function paint() {
 
   if (learned) nodes.unshift(...renderLearned());
 
-  if (justRecorded && justRecorded.key === state.parsed?.key) {
-    const text = `Recorded episode ${justRecorded.count}.${justRecorded.completed ? " Completed." : ""}`;
+  // Shown whatever the popup is showing, because a page that isn't tracked has no show to match.
+  if (justRecorded) {
+    const text = justRecorded.text ?? recordedSentence(justRecorded.count, justRecorded.completed);
     nodes.unshift(el("p", { className: "recorded", textContent: text }));
   }
 
@@ -530,4 +565,4 @@ tabTitle = tab?.title ?? "";
 browserLabel = await readBrowser();
 await readJustRecorded();
 await load();
-if (justRecorded && justRecorded.key === state?.parsed?.key) closeSoon();
+if (justRecorded) closeSoon();

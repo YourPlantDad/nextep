@@ -727,3 +727,157 @@ test("popup messages still reach MyAnimeList during a wait", async (t) => {
   assert.equal(res.results[0].id, 1);
   assert.equal(apiRequests(env).length, before + 1);
 });
+
+test("setScore sends only the score and the popup state carries it", async () => {
+  const env = await boot({ anime: [listed(5)], storage: seedMapping() });
+  const res = await env.send({ type: "setScore", key: KEY, score: 8 });
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(env.mal.patches(), [{ path: "/v2/anime/1/my_list_status", form: { score: "8" } }]);
+  const state = await env.send({ type: "getState", url: watchUrl(3), title: "" });
+  assert.equal(state.anime.listStatus.score, 8);
+  assert.equal(state.anime.listStatus.num_episodes_watched, 5);
+});
+
+test("setScore with a bad score or an anime that isn't listed fails and sends nothing", async () => {
+  const env = await boot({ anime: [listed(5)], storage: seedMapping() });
+  assert.equal((await env.send({ type: "setScore", key: KEY, score: 11 })).ok, false);
+  const none = await boot({ anime: [{ id: 1, title: "My Show", num_episodes: 12 }], storage: seedMapping() });
+  const res = await none.send({ type: "setScore", key: KEY, score: 5 });
+  assert.deepEqual(res, { ok: false, error: "Add the anime to your list first." });
+  assert.equal(env.mal.patches().length, 0);
+  assert.equal(none.mal.patches().length, 0);
+});
+
+// The keyboard shortcut.
+const FOCUSED = [{ id: 1, focused: true }];
+const pressShortcut = async (env) => {
+  await env.listeners.onCommand[0]("mark-watched");
+  await settle();
+};
+
+test("loading registers one command listener", async () => {
+  const env = await boot();
+  assert.equal(env.listeners.onCommand.length, 1);
+});
+
+test("the shortcut on a tracked page writes the page's episode once and opens the popup", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ anime: [listed(2)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.deepEqual(env.mal.patches(), [
+    { path: "/v2/anime/1/my_list_status", form: { num_watched_episodes: "5" } },
+  ]);
+  assert.deepEqual(env.calls.openPopup, [{ windowId: 1 }]);
+  assert.equal(env.data.justRecorded.text, "Recorded episode 5.");
+
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 1);
+  assert.equal(env.calls.openPopup.length, 2);
+  assert.equal(env.data.justRecorded.text, "Your list is already at episode 5 or further.");
+});
+
+test("the shortcut on the last episode completes the anime", async () => {
+  const tab = page(watchUrl(12));
+  const env = await boot({ anime: [listed(11)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.model.get(1).list.status, "completed");
+  assert.equal(env.data.justRecorded.text, "Recorded episode 12. Completed.");
+});
+
+test("the shortcut on an episode above the total writes nothing and says so", async () => {
+  const tab = page(watchUrl(14));
+  const env = await boot({ anime: [listed(2)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 0);
+  assert.equal(env.data.justRecorded.text, "Episode 14 is higher than this anime's 12 episodes.");
+});
+
+test("the shortcut on a page NextEp doesn't track writes nothing and says so", async () => {
+  const env = await boot({ anime: [listed(2)], tabs: [other()], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 0);
+  assert.deepEqual(env.calls.openPopup, [{ windowId: 1 }]);
+  assert.equal(env.data.justRecorded.text, "This page isn't one NextEp tracks.");
+});
+
+test("the shortcut while signed out writes nothing and says so", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ signedIn: false, storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.requests.length, 0);
+  assert.equal(env.data.justRecorded.text, "You're not signed in.");
+});
+
+test("the shortcut on an anime that isn't confirmed asks to pick one", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ anime: [listed(2)], storage: seedMapping({ confirmed: false }), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 0);
+  assert.equal(env.data.justRecorded.text, "Pick the right anime first.");
+});
+
+test("the shortcut on a page with no episode number says so", async () => {
+  const noEpisode = { host: HOST, url: "/watch/{show}", episodeFrom: "none" };
+  const tab = page(`https://${HOST}/watch/my-show`);
+  const env = await boot({ sites: [noEpisode], anime: [listed(2)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 0);
+  assert.equal(env.data.justRecorded.text, "No episode number was found on this page.");
+});
+
+test("the shortcut on an on-hold anime changes nothing and says so", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ anime: [listed(2, "on_hold")], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 0);
+  assert.equal(
+    env.data.justRecorded.text,
+    "This anime is on hold or dropped. Pick it back up in the popup first.",
+  );
+});
+
+test("the shortcut reports an error from MyAnimeList", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ anime: [listed(2)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  env.mal.failNext("PATCH", /my_list_status$/, 400);
+  await pressShortcut(env);
+  assert.match(env.data.justRecorded.text, /^Something went wrong: .*400/);
+});
+
+test("the shortcut opens the popup even when the setting for automatic opening is off", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({
+    settings: { openOnRecord: false },
+    anime: [listed(2)],
+    storage: seedMapping(),
+    tabs: [tab],
+    windows: FOCUSED,
+  });
+  await pressShortcut(env);
+  assert.equal(env.mal.patches().length, 1);
+  assert.deepEqual(env.calls.openPopup, [{ windowId: 1 }]);
+});
+
+test("a rejecting openPopup after the shortcut clears the stored value", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ anime: [listed(2)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  env.behavior.openPopupFails = true;
+  const original = console.warn;
+  console.warn = () => {};
+  try {
+    await pressShortcut(env);
+  } finally {
+    console.warn = original;
+  }
+  assert.equal(env.mal.patches().length, 1);
+  assert.equal(env.calls.openPopup.length, 0);
+  assert.equal(env.data.justRecorded, undefined);
+});
+
+test("other commands do nothing", async () => {
+  const tab = page(watchUrl(5));
+  const env = await boot({ anime: [listed(2)], storage: seedMapping(), tabs: [tab], windows: FOCUSED });
+  await env.listeners.onCommand[0]("something-else");
+  await settle();
+  assert.equal(env.mal.requests.length, 0);
+});
