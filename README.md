@@ -32,6 +32,8 @@ To run it from the source files instead, see [DEVELOPING.md](DEVELOPING.md).
 
 ## Getting started
 
+When you install NextEp, a welcome page opens with these steps and a sign-in button. You can open it again with "How it works" at the bottom of the settings.
+
 1. Open NextEp's settings (the "Open settings" button or the "Settings" link in the popup, or its entry in `about:addons`) and click "Sign in".
 2. Open an episode page on your streaming site.
 3. Click the NextEp toolbar button. If the page's address looks like `.../<slug>/ep-<n>` or `.../<slug>/episode-<n>`, click "Enable on <host>". Otherwise teach NextEp the site (see below).
@@ -54,7 +56,13 @@ Some sites show the episode number in neither the address nor the tab title. Nex
 
 ## The popup
 
-For a matched anime the popup shows, top to bottom, the title (a link to MyAnimeList), "Watched X / Y", a status menu, one main button, the `−1` and `+1` buttons, "Wrong anime?", and a footer with "Settings" and "Report a problem".
+For a matched anime the popup shows, top to bottom, the title (a link to MyAnimeList), "Watched X / Y", a status menu, one main button, the `−1` and `+1` buttons, "Wrong anime?", a collapsed "What happened on this page" section, and a footer with "Settings" and "Report a problem".
+
+### What happened on this page
+
+On a page of a website you've enabled, this section says what NextEp read from the page (the episode number and whether it came from the address or the tab title) and why the last visit did or didn't record anything. For example, it can say that the page is the first episode seen for the anime, that your list is already further along, that the anime is on hold, or that MyAnimeList refused requests and automatic updates start again at a given time. NextEp keeps the last result for the 30 most recent shows.
+
+"Copy details for a bug report" copies a short text to your clipboard with the rule, the page's address, the shape of the tab title and the result. The website's name is replaced with `example.tv`, and every word in the title is replaced with x's, so the text doesn't name the website or the show. On a page of an enabled website that doesn't match its rule, the section says so and the same button is there.
 
 ### Status
 
@@ -112,7 +120,7 @@ The tab title template is optional. It's matched without caring about case, and 
 | Permission | Used for |
 | --- | --- |
 | `tabs` | Reading tab addresses and titles to spot episode changes and to show the popup. |
-| `storage` | Settings, sign-in tokens, show matches, the last episode seen per show, and the first example page while you teach a site. |
+| `storage` | Settings, sign-in tokens, show matches, the last episode seen per show, the last result per show, and the first example page while you teach a site. |
 | `identity` | The MyAnimeList sign-in window. |
 | `https://api.myanimelist.net/*` | MyAnimeList calls to search, read and update your list. |
 | `https://myanimelist.net/*` | Sign-in and token requests. |
@@ -123,7 +131,7 @@ See [PRIVACY.md](PRIVACY.md).
 
 ## Reporting bugs
 
-Bug reports and feature requests go in the [issue tracker](https://github.com/YourPlantDad/nextep/issues/new/choose). "Report a problem" in the popup and settings opens the same page. I'm not taking pull requests at the moment, so if you want something changed, open an issue. For security problems, use the private reporting described in [SECURITY.md](SECURITY.md) instead of a public issue.
+Bug reports and feature requests go in the [issue tracker](https://github.com/YourPlantDad/nextep/issues/new/choose). "Report a problem" in the popup and settings opens the same page. The details that "Copy details for a bug report" in the popup copies are the best thing to paste into a report. I'm not taking pull requests at the moment, so if you want something changed, open an issue. For security problems, use the private reporting described in [SECURITY.md](SECURITY.md) instead of a public issue.
 
 To build, run from source or change NextEp, see [DEVELOPING.md](DEVELOPING.md).
 

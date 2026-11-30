@@ -18,7 +18,8 @@ A build without a Client ID in `src/lib/config.js` can't sign in. See [Using you
 - `src/background/` is the background page. `main.js` handles tab events and the messages from the popup and settings page.
 - `src/popup/` is the toolbar popup.
 - `src/options/` is the settings page.
-- `src/lib/` holds the logic that can be pure, so it runs in Node. Rules and templates are in `template.js`, `url-parser.js`, `learn.js` and `one-click.js`. MyAnimeList access is in `oauth.js` and `mal-api.js`. Episode tracking is in `tracker.js` and `progress.js`. `config.js` holds the Client ID.
+- `src/welcome/` is the welcome page. `main.js` opens it in a new tab when `runtime.onInstalled` reports a fresh install.
+- `src/lib/` holds the logic that can be pure, so it runs in Node. Rules and templates are in `template.js`, `url-parser.js`, `learn.js` and `one-click.js`. MyAnimeList access is in `oauth.js` and `mal-api.js`. Episode tracking is in `tracker.js` and `progress.js`. `outcome.js` turns a stored result into a sentence and builds the bug report text. `config.js` holds the Client ID and the repository and demo site addresses.
 - `tests/` has the unit tests, and `tests/helpers/fakes.js` has a fake `browser` and a fake MyAnimeList for loading `main.js` in Node.
 - `docs/` is the demo site that GitHub Pages serves at <https://yourplantdad.github.io/nextep/>. It has no video, only pages with episode addresses and tab titles. Death Parade has the episode in the address (`watch/death-parade/ep-<n>/`). Cowboy Bebop has it only in the tab title (`player/cowboy-bebop-1/?ep=<id>`). `tests/demo.test.js` checks both shapes against the learner.
 - `.github/` has the CI workflow and the issue forms.
@@ -45,6 +46,10 @@ Rules are learned from two pages. `learnRule` in `src/lib/learn.js` takes the ep
 When a rule has both an address and a title template, the address number wins. The cross-check is for an address number that can't be an episode: it is higher than MyAnimeList's total, or higher than 2000 when the total isn't known. If the title number fits, `pickEpisode` in `url-parser.js` uses the title number instead. If the title can't say yet, no episode is used. For rules whose episode comes from the title, the tab title is still the previous page's when the address changes, so the visit is only counted on a title or load event (`visitTrigger`).
 
 Matching a page to an anime uses the address slug. A slug often ends in a site ID (`jujutsu-kaisen-2nd-season-78067`), but a real title can also end in a number (`mob-psycho-100`). The tracker searches MyAnimeList with the full slug first, then again without the last piece if that piece has a digit or an underscore. It only accepts a result on its own when exactly one entry has a title, English title or synonym that equals the search text after normalizing (case, punctuation and diacritics ignored). If the rule has a title template and the title matches, the show name from the title goes first, but only if it shares a word of three or more letters with the slug. A third guess, the slug without its last two pieces, only fills the candidate list. Long titles are cut to 64 characters for the search, and the comparison uses the whole text.
+
+## Outcomes
+
+Every `visit` in `tracker.js` ends with one outcome for the show, stored under the show's key in the `outcomes` map: `{at, trigger, source, episode, previous, code, ...}`. The codes are `recorded`, `first-visit`, `same-episode`, `not-next`, `not-ahead`, `on-hold`, `exceeds-total`, `needs-confirm`, `no-episode`, `waiting-for-title`, `signed-out`, `paused` and `failed`. A weak outcome (`same-episode`, `waiting-for-title`, `paused`) doesn't replace a stronger one for the same episode, so a page that is reloaded keeps saying what happened the first time. The map keeps the 30 most recently written shows and is cleared on sign-out. `describeOutcome` in `src/lib/outcome.js` gives the sentence the popup shows, and `bugReportText` gives the text its copy button puts on the clipboard.
 
 ## When MyAnimeList refuses requests
 

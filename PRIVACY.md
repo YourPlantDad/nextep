@@ -1,6 +1,6 @@
 # NextEp privacy policy
 
-Date: 2026-11-24
+Date: 2026-11-30
 
 NextEp is my own Firefox extension for updating your MyAnimeList episode count. I don't get any of your data. There's no server.
 
@@ -22,15 +22,16 @@ This is in Firefox's extension storage:
 - your settings: whether the popup opens when an episode is recorded, and your site rules
 - show matches: for each show, the site host and the name from the URL, the matched anime and the candidate matches, and any episode waiting for confirmation
 - the last episode seen for each show, with a timestamp, and the last episode recorded to your list, with a timestamp
+- the last result for each show: what was read from the page, and why something was or wasn't recorded. This is kept for the 30 most recent shows.
 - while you teach a site, the address and tab title of the first example page, until you finish or start over
 
 ## Which pages are read
 
-NextEp needs the `tabs` permission to see page URLs and titles, so it can read the URL and title of any tab. It only acts on pages of sites you've enabled. On those pages it reads the tab title too, and the show name from it can be sent to MyAnimeList as a search. URLs and titles of other pages aren't stored and aren't sent anywhere. The popup also checks the current tab's URL and title locally, to offer "Enable on this site" and teaching. NextEp doesn't run in private windows, so nothing from them is read or stored.
+NextEp needs the `tabs` permission to see page URLs and titles, so it can read the URL and title of any tab. It only acts on pages of sites you've enabled. On those pages it reads the tab title too, and the show name from it can be sent to MyAnimeList as a search. URLs and titles of other pages aren't stored and aren't sent anywhere. The popup also checks the current tab's URL and title locally, to offer "Enable on this site" and teaching. The "Copy details for a bug report" button in the popup only puts text on your clipboard, and the text leaves out the website's name. Nothing is sent anywhere until you paste it. NextEp doesn't run in private windows, so nothing from them is read or stored.
 
 ## Removing your data
 
-- Signing out in the NextEp settings deletes the stored tokens.
+- Signing out in the NextEp settings deletes the stored tokens and the last results.
 - Removing the add-on deletes everything NextEp stored on your device.
 - Changes already made to your MyAnimeList list stay there. Edit them on MyAnimeList.
 
