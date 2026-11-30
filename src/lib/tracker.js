@@ -209,6 +209,20 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
     return { updated: true, numEpisodes: total, listStatus };
   }
 
+  // Only the score is sent. A PATCH for an anime that isn't on the list would add it, so that
+  // is checked first. Nothing is recorded and no event is emitted.
+  async function setScoreNow(key, score) {
+    if (!Number.isInteger(score) || score < 0 || score > 10) {
+      throw new Error("The score must be a whole number from 0 to 10.");
+    }
+    const mapping = await store.getMapping(key);
+    if (!mapping?.malId) throw new Error("No anime selected for this show.");
+    const node = await api.details(mapping.malId, "num_episodes,my_list_status");
+    if (!node.my_list_status) throw new Error("Add the anime to your list first.");
+    const listStatus = await api.updateStatus(mapping.malId, { score });
+    return { updated: true, listStatus };
+  }
+
   async function removeFromListNow(key) {
     const mapping = await store.getMapping(key);
     if (!mapping?.malId) throw new Error("No anime selected for this show.");
@@ -407,6 +421,7 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
     adjustWatched: (key, delta) => enqueue(() => adjustWatchedNow(key, delta)),
     clearListState: () => enqueue(() => store.clearListState()),
     setStatus: (key, status) => enqueue(() => setStatusNow(key, status)),
+    setScore: (key, score) => enqueue(() => setScoreNow(key, score)),
     removeFromList: (key) => enqueue(() => removeFromListNow(key)),
     noteListStatus: (key, listStatus) => enqueue(() => noteListStatusNow(key, listStatus)),
   };

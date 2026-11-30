@@ -56,7 +56,7 @@ Some sites show the episode number in neither the address nor the tab title. Nex
 
 ## The popup
 
-For a matched anime the popup shows, top to bottom, the title (a link to MyAnimeList), "Watched X / Y", a status menu, one main button, the `−1` and `+1` buttons, "Wrong anime?", a collapsed "What happened on this page" section, and a footer with "Settings" and "Report a problem".
+For a matched anime the popup shows, top to bottom, the title (a link to MyAnimeList), "Watched X / Y", a status menu, a score menu, one main button, the `−1` and `+1` buttons, "Wrong anime?", a collapsed "What happened on this page" section, and a footer with "Settings" and "Report a problem".
 
 ### What happened on this page
 
@@ -67,6 +67,10 @@ On a page of a website you've enabled, this section says what NextEp read from t
 ### Status
 
 The status menu holds Watching, Completed, On hold, Dropped and Plan to watch. It shows "Not on your list" until the anime is on it. Changing it sends only the status. The one exception is Completed on an anime with a known total, which also sets the count to the total.
+
+### Score
+
+The score menu sits under the status menu and is only there when the anime is on your list. It holds No score and 10 (Masterpiece) down to 1 (Appalling). Changing it sends only the score. If the anime is completed and has no score yet, a short line under the menu suggests giving one.
 
 ### Picking a show back up
 
@@ -89,6 +93,10 @@ The results of popup actions show in the popup.
 
 NextEp reads the show name from the page address, and from the tab title if the site's rule has one. It searches MyAnimeList and only accepts a result on its own when exactly one entry matches the name. If there's no clear match, the toolbar badge shows `?`. Open the popup and pick one of the candidates, or search yourself. The episode that was waiting gets applied once you choose. If MyAnimeList rejects a search (a very short title, for example), the show stays unmatched until you pick it by hand.
 
+### The keyboard shortcut
+
+The shortcut Alt+Shift+W does what "Mark episode N watched" does for the page in the active tab. It never lowers your count, and reaching the total completes the anime. The popup then opens for a moment and says what happened, for example "Recorded episode 5." or why nothing was written. The popup opens this way even if the checkbox in the settings for automatic opening is off. You can change the shortcut in NextEp's settings, or in Firefox under Add-ons and themes, the gear menu, Manage Extension Shortcuts.
+
 ### The check mark and the popup opening
 
 When an episode is recorded, the toolbar badge shows `✓` on that page. NextEp also opens the popup for a moment with "Recorded episode N." and closes it after four seconds. Move the pointer over it or press a key to keep it open. This needs Firefox 149 or later and a focused window. Older versions just show the badge.
@@ -99,6 +107,7 @@ The other badge texts are `?` when the anime isn't confirmed, `!` when you're no
 
 - The sign-in button signs you in to MyAnimeList or out again.
 - A checkbox turns off the popup that opens for a moment when an episode is recorded.
+- The keyboard shortcut section shows the current shortcut. "Change" lets you press a new one and "Reset" brings back Alt+Shift+W. Firefox keeps the shortcut, not NextEp.
 - "Site rules" lists the websites NextEp tracks. Each one is a collapsed entry that shows just the website. Open it to edit its fields or remove it. "Add website" adds a new entry, already open. Save applies your changes.
 
 A rule has a website, an address template, an optional tab title template, and a place the episode number comes from (the address, the tab title, or nowhere). The website matches the page's website exactly, or any subdomain of it (`notexample.tv` doesn't match `example.tv`).

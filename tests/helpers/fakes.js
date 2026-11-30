@@ -8,7 +8,7 @@ export function createBrowser({ storage = {}, tabs = [], windows = [], version =
   const tabMap = new Map(tabs.map((t) => [t.id, t]));
   const windowMap = new Map(windows.map((w) => [w.id, w]));
   const calls = { badgeText: [], badgeColor: [], openPopup: [], tabsCreate: [] };
-  const listeners = { onUpdated: [], onMessage: [], onInstalled: [] };
+  const listeners = { onUpdated: [], onMessage: [], onInstalled: [], onCommand: [] };
   const behavior = { openPopupFails: false };
   const redirectUrl = "https://redirect.example.test/cb";
 
@@ -82,6 +82,16 @@ export function createBrowser({ storage = {}, tabs = [], windows = [], version =
       async openPopup(details) {
         if (behavior.openPopupFails) throw new Error("openPopup failed");
         calls.openPopup.push(clone(details));
+      },
+    },
+    commands: {
+      onCommand: {
+        addListener(fn) {
+          listeners.onCommand.push(fn);
+        },
+      },
+      async getAll() {
+        return [{ name: "mark-watched", description: "", shortcut: "Alt+Shift+W" }];
       },
     },
     identity: {
@@ -165,6 +175,7 @@ export function createMal({ anime = [], userName = "ExampleUser" } = {}) {
       if (form.has("num_watched_episodes")) {
         list.num_episodes_watched = Number(form.get("num_watched_episodes"));
       }
+      if (form.has("score")) list.score = Number(form.get("score"));
       entry.list = list;
       return json({ ...list });
     }

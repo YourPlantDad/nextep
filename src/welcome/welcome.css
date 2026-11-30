@@ -52,6 +52,18 @@ li {
   padding-left: 4px;
 }
 
+h2.list-title {
+  margin-top: 24px;
+}
+
+ul {
+  padding-left: 24px;
+}
+
+ul li {
+  margin: 6px 0;
+}
+
 a {
   color: var(--accent);
 }

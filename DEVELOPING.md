@@ -19,7 +19,7 @@ A build without a Client ID in `src/lib/config.js` can't sign in. See [Using you
 - `src/popup/` is the toolbar popup.
 - `src/options/` is the settings page.
 - `src/welcome/` is the welcome page. `main.js` opens it in a new tab when `runtime.onInstalled` reports a fresh install.
-- `src/lib/` holds the logic that can be pure, so it runs in Node. Rules and templates are in `template.js`, `url-parser.js`, `learn.js` and `one-click.js`. MyAnimeList access is in `oauth.js` and `mal-api.js`. Episode tracking is in `tracker.js` and `progress.js`. `outcome.js` turns a stored result into a sentence and builds the bug report text. `config.js` holds the Client ID and the repository and demo site addresses.
+- `src/lib/` holds the logic that can be pure, so it runs in Node. Rules and templates are in `template.js`, `url-parser.js`, `learn.js` and `one-click.js`. MyAnimeList access is in `oauth.js` and `mal-api.js`. Episode tracking is in `tracker.js` and `progress.js`. `outcome.js` turns a stored result into a sentence and builds the bug report text. `shortcut.js` holds the sentences for the keyboard shortcut and `key-combo.js` turns a key press into a shortcut string for the settings page. `config.js` holds the Client ID and the repository and demo site addresses.
 - `tests/` has the unit tests, and `tests/helpers/fakes.js` has a fake `browser` and a fake MyAnimeList for loading `main.js` in Node.
 - `docs/` is the demo site that GitHub Pages serves at <https://yourplantdad.github.io/nextep/>. It has no video, only pages with episode addresses and tab titles. Death Parade has the episode in the address (`watch/death-parade/ep-<n>/`). Cowboy Bebop has it only in the tab title (`player/cowboy-bebop-1/?ep=<id>`). `tests/demo.test.js` checks both shapes against the learner.
 - `.github/` has the CI workflow and the issue forms.
@@ -50,6 +50,10 @@ Matching a page to an anime uses the address slug. A slug often ends in a site I
 ## Outcomes
 
 Every `visit` in `tracker.js` ends with one outcome for the show, stored under the show's key in the `outcomes` map: `{at, trigger, source, episode, previous, code, ...}`. The codes are `recorded`, `first-visit`, `same-episode`, `not-next`, `not-ahead`, `on-hold`, `exceeds-total`, `needs-confirm`, `no-episode`, `waiting-for-title`, `signed-out`, `paused` and `failed`. A weak outcome (`same-episode`, `waiting-for-title`, `paused`) doesn't replace a stronger one for the same episode, so a page that is reloaded keeps saying what happened the first time. The map keeps the 30 most recently written shows and is cleared on sign-out. `describeOutcome` in `src/lib/outcome.js` gives the sentence the popup shows, and `bugReportText` gives the text its copy button puts on the clipboard.
+
+## The keyboard shortcut
+
+`manifest.json` has a `mark-watched` command. `main.js` listens to `commands.onCommand`, picks the episode of the active tab the way the popup does, and writes it through `applyProgress` without force. It then stores a sentence from `shortcutSentence` as the `justRecorded` value and opens the popup, which shows the line whenever the value is fresh. Unlike an automatic recording, it ignores the setting that turns the popup off. The settings page changes the shortcut with `commands.update` and `commands.reset`, so Firefox stores it.
 
 ## When MyAnimeList refuses requests
 

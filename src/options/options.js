@@ -1,4 +1,5 @@
 import { REPO_URL } from "../lib/config.js";
+import { shortcutFromEvent } from "../lib/key-combo.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (message) => browser.runtime.sendMessage(message);
@@ -242,5 +243,74 @@ $("auth").addEventListener("click", (e) =>
 $("privacy").href = `${REPO_URL}/blob/main/PRIVACY.md`;
 $("report").href = `${REPO_URL}/issues/new/choose`;
 
+// The shortcut belongs to Firefox, not to NextEp's settings. Nothing here touches the form,
+// its dirty state or the Save button.
+const SHORTCUT_NAME = "mark-watched";
+const DEFAULT_SHORTCUT = "Alt+Shift+W";
+const isMac = /Mac/i.test(navigator.platform);
+let capturing = false;
+
+// Shows the key Firefox has for the command now, and an optional message next to the buttons.
+async function paintShortcut(message = "") {
+  let key = DEFAULT_SHORTCUT;
+  try {
+    const commands = await browser.commands.getAll();
+    const found = commands.find((c) => c.name === SHORTCUT_NAME);
+    if (found) key = found.shortcut || "";
+  } catch {
+    // The default is the best guess.
+  }
+  $("shortcutKey").textContent = key || "Not set";
+  $("shortcutMessage").textContent = message;
+}
+
+function stopCapture() {
+  capturing = false;
+  document.removeEventListener("keydown", onShortcutKey, true);
+  $("shortcutChange").disabled = false;
+  $("shortcutReset").disabled = false;
+}
+
+async function onShortcutKey(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const found = shortcutFromEvent(e, { mac: isMac });
+  if (found.status === "wait") return;
+  if (found.status === "invalid") {
+    $("shortcutMessage").textContent = found.message;
+    return;
+  }
+  stopCapture();
+  if (found.status === "cancel") {
+    await paintShortcut();
+    return;
+  }
+  try {
+    await browser.commands.update({ name: SHORTCUT_NAME, shortcut: found.shortcut });
+    await paintShortcut("Saved.");
+  } catch (err) {
+    await paintShortcut(`Firefox didn't accept that shortcut. ${err?.message ?? String(err)}`);
+  }
+}
+
+$("shortcutChange").addEventListener("click", () => {
+  if (capturing) return;
+  capturing = true;
+  $("shortcutChange").disabled = true;
+  $("shortcutReset").disabled = true;
+  $("shortcutMessage").textContent = "Press the new shortcut. Esc cancels.";
+  document.addEventListener("keydown", onShortcutKey, true);
+});
+
+$("shortcutReset").addEventListener("click", async () => {
+  try {
+    await browser.commands.reset(SHORTCUT_NAME);
+    await paintShortcut("Saved.");
+  } catch (err) {
+    await paintShortcut(`Firefox didn't accept that. ${err?.message ?? String(err)}`);
+  }
+});
+
 await loadForm();
 await refreshStatus();
+await paintShortcut();

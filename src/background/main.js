@@ -13,6 +13,7 @@ import {
 } from "../lib/url-parser.js";
 import { detectEpisodePage } from "../lib/one-click.js";
 import { badgeText } from "../lib/badge.js";
+import { shortcutSentence } from "../lib/shortcut.js";
 import { LIST_STATUSES } from "../lib/progress.js";
 import { learnRule } from "../lib/learn.js";
 import { toHttpUrl, siteHost, normalizeHost, cleanHost } from "../lib/template.js";
@@ -46,15 +47,18 @@ dropOldRules().catch((e) => console.error("NextEp:", e));
 // fullscreen. Each reason is logged once so a missing popup can be explained.
 const skipped = (why) => console.warn(`NextEp: didn't open the popup, ${why}`);
 
-async function showRecorded(event) {
-  const { context } = event;
+// value is what the popup shows, stored with the time. The setting that turns the automatic
+// opening off applies only when respectSetting is true.
+async function showPopup(context, value, { respectSetting }) {
   if (!context?.tabId) return;
   if (typeof browser.browserAction.openPopup !== "function") {
     skipped("openPopup isn't available in this browser.");
     return;
   }
-  const { openOnRecord } = await store.getSettings();
-  if (openOnRecord === false) return;
+  if (respectSetting) {
+    const { openOnRecord } = await store.getSettings();
+    if (openOnRecord === false) return;
+  }
   const [tab, window] = await Promise.all([
     browser.tabs.get(context.tabId),
     browser.windows.get(context.windowId),
@@ -67,14 +71,7 @@ async function showRecorded(event) {
     skipped("the window isn't focused.");
     return;
   }
-  await store.setJustRecorded({
-    key: event.key,
-    count: event.count,
-    total: event.total,
-    title: event.title,
-    completed: event.completed,
-    at: Date.now(),
-  });
+  await store.setJustRecorded({ ...value, at: Date.now() });
   try {
     await browser.browserAction.openPopup({ windowId: context.windowId });
   } catch (e) {
@@ -82,6 +79,20 @@ async function showRecorded(event) {
     // Nothing opened, so a popup opened by hand later must not show this as news.
     await store.takeJustRecorded();
   }
+}
+
+function showRecorded(event) {
+  return showPopup(
+    event.context,
+    {
+      key: event.key,
+      count: event.count,
+      total: event.total,
+      title: event.title,
+      completed: event.completed,
+    },
+    { respectSetting: true },
+  );
 }
 
 // Only a recorded step shows anything. The other events are already visible as the badge.
@@ -177,6 +188,59 @@ function ruleFor(tab, sites) {
   return rule;
 }
 
+// What "Mark episode N watched" does in the popup, for the page in this tab. Never lowers the
+// count. Returns {code, ...} for shortcutSentence.
+async function markFromShortcut(tab) {
+  if (!(await store.isSignedIn())) return { code: "signed-out" };
+  const { sites } = await store.getSettings();
+  const parsed = tab?.url ? parseTab(tab, sites) : null;
+  if (!parsed) return { code: "untracked" };
+  await tracker.ensureMapping(parsed.key, parsed.slug, parsed.titleName);
+  const mapping = await store.getMapping(parsed.key);
+  if (!mapping?.malId || !mapping.confirmed) return { code: "needs-confirm" };
+  // The popup picks the episode with the total from MyAnimeList, so this does too.
+  const node = await api.details(mapping.malId, "num_episodes");
+  const { episode } = pickEpisode(parsed, node.num_episodes || mapping.numEpisodes || 0);
+  if (episode === null || episode === undefined) return { code: "no-episode" };
+  const result = await tracker.applyProgress(mapping.malId, episode, {
+    force: false,
+    silent: true,
+    key: parsed.key,
+  });
+  if (result.updated) {
+    const completed = result.numEpisodes > 0 && result.count === result.numEpisodes;
+    return { code: "recorded", count: result.count, completed };
+  }
+  if (result.skip === "paused") return { code: "on-hold" };
+  if (result.skip === "exceeds-total") {
+    return { code: "exceeds-total", episode, total: result.numEpisodes };
+  }
+  if (result.skip === "not-ahead") return { code: "not-ahead", episode };
+  return { code: "failed", message: `Not recorded (${result.skip}).` };
+}
+
+async function onShortcut() {
+  const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  let result;
+  try {
+    result = await markFromShortcut(tab);
+    await refreshActiveBadge().catch(() => {});
+  } catch (e) {
+    result = { code: "failed", message: String(e?.message ?? e).slice(0, 200) };
+  }
+  // Pressing the key always gets an answer, so the setting for automatic opening doesn't apply.
+  await showPopup(
+    { tabId: tab?.id, windowId: tab?.windowId },
+    { text: shortcutSentence(result) },
+    { respectSetting: false },
+  );
+}
+
+browser.commands.onCommand.addListener((name) => {
+  if (name !== "mark-watched") return;
+  return onShortcut().catch((e) => console.error("NextEp:", e));
+});
+
 const handlers = {
   async getState({ url, title }) {
     const settings = await store.getSettings();
@@ -244,6 +308,10 @@ const handlers = {
     if (!LIST_STATUSES.includes(status)) throw new Error("That isn't a list status.");
     // The popup shows the result.
     return { result: await tracker.setStatus(key, status) };
+  },
+
+  async setScore({ key, score }) {
+    return { result: await tracker.setScore(key, score) };
   },
 
   async removeFromList({ key }) {
@@ -391,7 +459,7 @@ const handlers = {
   },
 };
 
-const mutating = new Set(["selectMapping", "setWatched", "adjustWatched", "setStatus", "removeFromList", "resume", "enableSite", "teachFinish", "signIn", "signOut", "saveSettings"]);
+const mutating = new Set(["selectMapping", "setWatched", "adjustWatched", "setStatus", "setScore", "removeFromList", "resume", "enableSite", "teachFinish", "signIn", "signOut", "saveSettings"]);
 
 // These change what every tab's badge shows, not just the active one.
 const allTabs = new Set(["signIn", "signOut", "saveSettings"]);
