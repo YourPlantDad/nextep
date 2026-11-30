@@ -7,7 +7,7 @@ NextEp is my own Firefox extension for updating your MyAnimeList episode count. 
 ## What is sent to MyAnimeList
 
 - The show name. On sites you've enabled, NextEp takes the show name from the episode page URL, and from the tab title if the site's rule uses it, and searches MyAnimeList for it, to find the right anime. Searches you type in the popup are sent the same way.
-- Your list. Using your own MyAnimeList sign-in, NextEp reads your list entry for the matched anime and updates the number of watched episodes (and the list status, like "watching" or "completed").
+- Your list. Using your own MyAnimeList sign-in, NextEp reads your list entry for the matched anime and updates the number of watched episodes (and the list status, like "watching" or "completed"). When you set a score in the popup, the score is sent too.
 - Sign-in. You sign in on MyAnimeList's own page, so NextEp never sees your password. It gets an access token and a refresh token, and exchanges and refreshes them with MyAnimeList. Right after that it asks MyAnimeList for your username.
 
 MyAnimeList's own terms and privacy policy apply to whatever it receives.
