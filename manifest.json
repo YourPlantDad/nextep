@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "NextEp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Updates your MyAnimeList watched-episode count when you go from one episode to the next.",
   "homepage_url": "https://github.com/YourPlantDad/nextep",
   "browser_specific_settings": {
@@ -36,6 +36,14 @@
     "default_icon": {
       "48": "icons/icon.svg",
       "96": "icons/icon.svg"
+    }
+  },
+  "commands": {
+    "mark-watched": {
+      "suggested_key": {
+        "default": "Alt+Shift+W"
+      },
+      "description": "Mark the episode on this page as watched"
     }
   },
   "options_ui": {
