@@ -22,12 +22,9 @@ NextEp remembers the last episode you opened for each show. When a page goes fro
 
 NextEp needs Firefox 140 or later.
 
-It isn't on addons.mozilla.org yet. Until it is, you install the file that Mozilla signed from the [latest release](https://github.com/YourPlantDad/nextep/releases/latest).
+Get it from [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/nextep/). Click "Add to Firefox". It updates by itself from then on.
 
-1. Open the release page in Firefox and click the `.xpi` file under "Assets".
-2. Firefox asks if you want to add NextEp. Click "Add". If Firefox saves the file instead, drag it into a Firefox window.
-
-Installed this way, NextEp doesn't update by itself. For a newer version you install the file from the newest release the same way. Your sign-in and settings stay.
+The files Mozilla signed are also on the [releases page](https://github.com/YourPlantDad/nextep/releases), if you'd rather install one by hand. Open the release in Firefox and click the `.xpi` file under "Assets". Installed that way, NextEp doesn't update by itself.
 
 To run it from the source files instead, see [DEVELOPING.md](DEVELOPING.md).
 
