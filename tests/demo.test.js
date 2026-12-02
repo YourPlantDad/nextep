@@ -57,6 +57,27 @@ test("the shape B page file exists", () => {
   assert.ok(existsSync(docsFile("player/cowboy-bebop-1/index.html")));
 });
 
-test("both shows are known", () => {
-  assert.deepEqual(SHOWS.map((s) => s.slug), ["death-parade", "cowboy-bebop-1"]);
+test("all three shows are known", () => {
+  assert.deepEqual(SHOWS.map((s) => s.slug), ["death-parade", "cowboy-bebop-1", "mob-psycho-100"]);
+});
+
+test("every Mob Psycho 100 page file exists and is the same as a Death Parade one", () => {
+  const mob = showBySlug("mob-psycho-100");
+  assert.equal(mob.total, 25);
+  assert.equal(mob.shape, "path");
+  const reference = readFileSync(docsFile("watch/death-parade/ep-1/index.html"));
+  for (let n = 1; n <= mob.total; n++) {
+    const file = docsFile(`watch/mob-psycho-100/ep-${n}/index.html`);
+    assert.ok(existsSync(file), file);
+    assert.deepEqual(readFileSync(file), reference, file);
+  }
+  assert.equal(existsSync(docsFile("watch/mob-psycho-100/ep-26/index.html")), false);
+});
+
+test("the one-click enable reads a Mob Psycho 100 page, which counts through to 25", () => {
+  const mob = showBySlug("mob-psycho-100");
+  const found = detectEpisodePage(page(mob, 25).url);
+  assert.equal(found.slug, "mob-psycho-100");
+  assert.equal(found.episode, 25);
+  assert.equal(pageTitle(mob, 14), "Mob Psycho 100 Episode 14 | NextEp demo");
 });
