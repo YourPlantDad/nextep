@@ -68,12 +68,16 @@ export function visitTrigger(parsed, changeInfo) {
 }
 
 // Which episode number to trust. A URL number that can't be an episode (it's past the
-// total, or past 2000 when the total isn't known) loses to a title number that can be.
+// limit, or past 2000 when the limit isn't known) loses to a title number that can be.
+// The limit is the highest episode the show can have on the site, 0 when unknown.
+// Equal numbers in the address and the title are used even above the limit, because a
+// site that counts through seasons shows the same number in both.
 export function pickEpisode(parsed, total = 0) {
   if (!parsed) return { episode: null, fromTitle: false };
   if (parsed.source === "title") return { episode: parsed.titleEpisode, fromTitle: true };
   if (parsed.source !== "url") return { episode: null, fromTitle: false };
   const { urlEpisode: url, titleEpisode: title } = parsed;
+  if (title !== null && title === url) return { episode: url, fromTitle: false };
   const limit = total > 0 ? total : 2000;
   if (title !== null && title !== url && url > limit && title <= limit) {
     return { episode: title, fromTitle: true };

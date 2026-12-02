@@ -208,6 +208,19 @@ test("pickEpisode lets the title win only when the address number can't be an ep
   assert.deepEqual(pickEpisode({ source: "none" }, 5), { episode: null, fromTitle: false });
 });
 
+test("pickEpisode uses equal address and title numbers even above the limit", () => {
+  const equal = { source: "url", urlEpisode: 14, titleEpisode: 14, hasTitleTemplate: true };
+  for (const limit of [12, 0]) {
+    assert.deepEqual(pickEpisode(equal, limit), { episode: 14, fromTitle: false });
+  }
+  // A big address number the title doesn't agree with is still an internal ID.
+  const id = { source: "url", urlEpisode: 150093, titleEpisode: 2, hasTitleTemplate: true };
+  assert.deepEqual(pickEpisode(id, 13), { episode: 2, fromTitle: true });
+  const idNoTitle = { ...id, titleEpisode: null };
+  assert.deepEqual(pickEpisode(idNoTitle, 13), { episode: null, fromTitle: true });
+  assert.deepEqual(pickEpisode(idNoTitle, 0), { episode: null, fromTitle: true });
+});
+
 test("validateRules for template rules", () => {
   assert.equal(validateRules([TEMPLATE_URL, TEMPLATE_TITLE, TEMPLATE_NONE]), null);
   assert.match(validateRules([{ ...TEMPLATE_URL, episodeFrom: "maybe" }]), /episode number comes from/);

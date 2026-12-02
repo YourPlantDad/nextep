@@ -81,8 +81,9 @@ function maskedAddress(url) {
 
 // Plain text for a bug report. It leaves out the website's name.
 // rule is {url, title?, episodeFrom}, parsed is what the rule read from the page, and total
-// is the anime's episode count when it is known.
-export function bugReportText({ version, browser, rule, url, title, parsed, outcome, total = 0 }) {
+// is the highest episode the show can have on the site, when it is known. season is
+// {index, offset} for the part the page is in, and siteEpisode is the page's episode.
+export function bugReportText({ version, browser, rule, url, title, parsed, outcome, total = 0, season, siteEpisode }) {
   const lines = [`NextEp ${version}${browser ? `, ${browser}` : ""}`];
   if (rule) {
     const from = EPISODE_FROM[rule.episodeFrom] ?? "nowhere";
@@ -102,6 +103,11 @@ export function bugReportText({ version, browser, rule, url, title, parsed, outc
     lines.push(`Read: ${parts.join(", ")}`);
   } else {
     lines.push("Read: nothing, the address doesn't match the rule");
+  }
+  if (season?.index > 0 && siteEpisode != null) {
+    lines.push(
+      `Season: episode ${siteEpisode} here is episode ${siteEpisode - season.offset} of part ${season.index + 1}`,
+    );
   }
   if (outcome?.previous != null) lines.push(`Before: episode ${outcome.previous}`);
   lines.push(`Result: ${outcome ? describeOutcome(outcome) : "nothing seen yet for this page"}`);

@@ -1,6 +1,6 @@
 # NextEp privacy policy
 
-Date: 2026-11-30
+Date: 2026-12-02
 
 NextEp is my own Firefox extension for updating your MyAnimeList episode count. I don't get any of your data. There's no server.
 
@@ -21,6 +21,7 @@ This is in Firefox's extension storage:
 - your access and refresh tokens, and when they were issued and when they expire, plus your MyAnimeList username, which is only used to show who's signed in
 - your settings: whether the popup opens when an episode is recorded, and your site rules
 - show matches: for each show, the site host and the name from the URL, the matched anime and the candidate matches, and any episode waiting for confirmation
+- which episodes of a show belong to which anime, when you split a show into seasons: the first website episode of each season and the anime it matches
 - the last episode seen for each show, with a timestamp, and the last episode recorded to your list, with a timestamp
 - the last result for each show: what was read from the page, and why something was or wasn't recorded. This is kept for the 30 most recent shows.
 - while you teach a site, the address and tab title of the first example page, until you finish or start over

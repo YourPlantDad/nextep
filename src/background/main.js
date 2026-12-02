@@ -16,6 +16,7 @@ import { badgeText } from "../lib/badge.js";
 import { shortcutSentence } from "../lib/shortcut.js";
 import { LIST_STATUSES } from "../lib/progress.js";
 import { learnRule } from "../lib/learn.js";
+import { partFor, listEpisode, defaultPageIs } from "../lib/seasons.js";
 import { toHttpUrl, siteHost, normalizeHost, cleanHost } from "../lib/template.js";
 
 const store = createStore();
@@ -115,13 +116,27 @@ async function setBadge(tabId, text) {
   });
 }
 
+// The page's episode on the site, and the part of the show it belongs to. base is the show's
+// own mapping.
+async function locate(parsed, base) {
+  const { episode } = pickEpisode(parsed, await tracker.siteLimit(base));
+  return { episode, part: partFor(parsed?.key, base, episode) };
+}
+
 async function updateBadge(tabId, tab) {
   const { sites } = await store.getSettings();
   const parsed = parseTab(tab, sites);
   const signedIn = parsed ? await store.isSignedIn() : false;
-  const mapping = parsed && signedIn ? ((await store.getMapping(parsed.key)) ?? null) : null;
-  const { episode } = pickEpisode(parsed, mapping?.numEpisodes ?? 0);
-  const text = badgeText({ signedIn, parsed, mapping, episode });
+  const base = parsed && signedIn ? ((await store.getMapping(parsed.key)) ?? null) : null;
+  const { episode, part } = await locate(parsed, base);
+  const mapping = part.index > 0 ? ((await store.getMapping(part.key)) ?? null) : base;
+  const text = badgeText({
+    signedIn,
+    parsed,
+    mapping,
+    episode,
+    listEpisode: episode == null ? null : listEpisode(episode, part),
+  });
   await setBadge(tabId, text);
 }
 
@@ -198,15 +213,11 @@ async function markFromShortcut(tab) {
   await tracker.ensureMapping(parsed.key, parsed.slug, parsed.titleName);
   const mapping = await store.getMapping(parsed.key);
   if (!mapping?.malId || !mapping.confirmed) return { code: "needs-confirm" };
-  // The popup picks the episode with the total from MyAnimeList, so this does too.
-  const node = await api.details(mapping.malId, "num_episodes");
-  const { episode } = pickEpisode(parsed, node.num_episodes || mapping.numEpisodes || 0);
-  if (episode === null || episode === undefined) return { code: "no-episode" };
-  const result = await tracker.applyProgress(mapping.malId, episode, {
-    force: false,
-    silent: true,
-    key: parsed.key,
-  });
+  const { episode: siteEpisode, part } = await locate(parsed, mapping);
+  if (siteEpisode === null || siteEpisode === undefined) return { code: "no-episode" };
+  // The page's episode goes to the anime of its part, as that part's own episode.
+  const episode = listEpisode(siteEpisode, part);
+  const result = await tracker.markEpisode(parsed.key, siteEpisode, { force: false, silent: true });
   if (result.updated) {
     const completed = result.numEpisodes > 0 && result.count === result.numEpisodes;
     return { code: "recorded", count: result.count, completed };
@@ -241,6 +252,26 @@ browser.commands.onCommand.addListener((name) => {
   return onShortcut().catch((e) => console.error("NextEp:", e));
 });
 
+// The sequel MyAnimeList lists for an anime, as {id, title, numEpisodes}, or null. It's only a
+// suggestion, so a failure here is not an error.
+const nextSeasonCache = new Map();
+async function findNextSeason(malId) {
+  if (nextSeasonCache.has(malId)) return nextSeasonCache.get(malId);
+  try {
+    const node = await api.details(malId, "related_anime");
+    const sequel = node.related_anime?.find((r) => r.relation_type === "sequel")?.node;
+    let found = null;
+    if (sequel) {
+      const details = await api.details(sequel.id, "num_episodes");
+      found = { id: sequel.id, title: sequel.title, numEpisodes: details.num_episodes ?? 0 };
+    }
+    nextSeasonCache.set(malId, found);
+    return found;
+  } catch {
+    return null;
+  }
+}
+
 const handlers = {
   async getState({ url, title }) {
     const settings = await store.getSettings();
@@ -269,7 +300,11 @@ const handlers = {
         state.apiError = e.message;
       }
     }
-    const read = async () => (parsed ? ((await store.getMapping(parsed.key)) ?? null) : null);
+    const base = parsed ? ((await store.getMapping(parsed.key)) ?? null) : null;
+    // Everything the popup does is for the part of the show this page's episode is in.
+    const { episode: siteEpisode, part } = await locate(parsed, base);
+    const key = parsed ? part.key : null;
+    const read = async () => (key ? ((await store.getMapping(key)) ?? null) : null);
     let mapping = await read();
     if (signedIn && mapping?.malId) {
       try {
@@ -280,7 +315,7 @@ const handlers = {
         };
         // Keeps the badge and the paused flag in step with what MyAnimeList says.
         if (mapping.confirmed) {
-          await tracker.noteListStatus(parsed.key, state.anime.listStatus);
+          await tracker.noteListStatus(key, state.anime.listStatus);
           mapping = await read();
         }
       } catch (e) {
@@ -288,6 +323,18 @@ const handlers = {
       }
     }
     state.mapping = mapping;
+    state.key = key;
+    state.baseKey = parsed?.key ?? null;
+    state.siteEpisode = siteEpisode ?? null;
+    state.siteLimit = await tracker.siteLimit(base);
+    state.episode = siteEpisode == null ? null : listEpisode(siteEpisode, part);
+    state.season = { index: part.index, count: (base?.seasons?.length ?? 0) + 1, from: part.from, offset: part.offset };
+    const total = state.anime?.numEpisodes || mapping?.numEpisodes || 0;
+    if (state.anime && mapping?.confirmed && part.index === state.season.count - 1 && total > 0 && state.episode > total) {
+      state.pastEnd = true;
+      state.pageIs = defaultPageIs({ lastPart: part, lastPartTotal: total, pageEpisode: siteEpisode });
+      state.nextSeason = await findNextSeason(mapping.malId);
+    }
     return state;
   },
 
@@ -355,6 +402,16 @@ const handlers = {
 
   async selectMapping({ key, malId }) {
     return { result: await tracker.selectMapping(key, malId) };
+  },
+
+  // key is the show's own key, not a part's.
+  async addSeason({ key, malId, pageEpisode, pageIs }) {
+    return { result: await tracker.addSeason(key, { malId, pageEpisode, pageIs }) };
+  },
+
+  async removeSeason({ key }) {
+    await tracker.removeSeason(key);
+    return {};
   },
 
   async enableSite({ url }) {
@@ -459,7 +516,7 @@ const handlers = {
   },
 };
 
-const mutating = new Set(["selectMapping", "setWatched", "adjustWatched", "setStatus", "setScore", "removeFromList", "resume", "enableSite", "teachFinish", "signIn", "signOut", "saveSettings"]);
+const mutating = new Set(["selectMapping", "addSeason", "removeSeason", "setWatched", "adjustWatched", "setStatus", "setScore", "removeFromList", "resume", "enableSite", "teachFinish", "signIn", "signOut", "saveSettings"]);
 
 // These change what every tab's badge shows, not just the active one.
 const allTabs = new Set(["signIn", "signOut", "saveSettings"]);
