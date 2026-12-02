@@ -26,6 +26,9 @@ let query = "";
 let results = [];
 let learned = null;
 let confirmingRemove = false;
+// A new season being added: null, "search" while an anime is picked, or {id, title, pageIs}
+// once one is picked and the episode number is being asked.
+let seasonPick = null;
 // Set when the popup opened by itself right after an episode was recorded.
 let justRecorded = null;
 // The "What happened on this page" section keeps its state when the popup repaints.
@@ -98,27 +101,30 @@ async function act(fn) {
 const candidateLabel = (c) =>
   `${c.title} · ${c.mediaType ? c.mediaType.toUpperCase() : "?"} · ${c.numEpisodes || "?"} eps`;
 
-function candidateList(items, key) {
+// onPick replaces what a click does. Without it, the anime becomes the match for the key.
+function candidateList(items, key, onPick) {
   return el(
     "div",
     { className: "list" },
     ...items.map((c) =>
       button(candidateLabel(c), () =>
-        act(async () => {
-          const res = await send({ type: "selectMapping", key, malId: c.id });
-          if (res.ok) {
-            showSearch = false;
-            results = [];
-            query = "";
-          }
-          return res;
-        }),
+        onPick
+          ? onPick(c)
+          : act(async () => {
+              const res = await send({ type: "selectMapping", key, malId: c.id });
+              if (res.ok) {
+                showSearch = false;
+                results = [];
+                query = "";
+              }
+              return res;
+            }),
       ),
     ),
   );
 }
 
-function searchBox(key) {
+function searchBox(key, onPick) {
   const input = el("input", {
     type: "search",
     placeholder: "Search MyAnimeList",
@@ -145,11 +151,11 @@ function searchBox(key) {
     input,
     el("button", { type: "submit", textContent: "Search", disabled: busy }),
   );
-  return el("div", {}, form, candidateList(results, key));
+  return el("div", {}, form, candidateList(results, key, onPick));
 }
 
 function renderUnconfirmed(s) {
-  const { key } = s.parsed;
+  const key = s.key;
   return [
     el("h1", { textContent: "Which anime is this?" }),
     s.mapping?.candidates?.length
@@ -238,10 +244,88 @@ function removeConfirm(s, key) {
   ];
 }
 
+const linkButton = (label, onclick) =>
+  el("button", { type: "button", className: "link", textContent: label, disabled: busy, onclick });
+
+// An anime was chosen for a new season. Next comes the question of which of its episodes
+// this page is.
+function chooseSeason(s, anime) {
+  seasonPick = { id: anime.id, title: anime.title, pageIs: s.pageIs ?? 1 };
+  results = [];
+  query = "";
+  paint();
+}
+
+function cancelSeason() {
+  seasonPick = null;
+  results = [];
+  query = "";
+  paint();
+}
+
+function seasonFlow(s) {
+  if (seasonPick === "search") {
+    return [
+      el("p", { textContent: "Which anime is this page from?" }),
+      searchBox(s.key, (anime) => chooseSeason(s, anime)),
+      linkButton("Cancel", cancelSeason),
+    ];
+  }
+  const input = el("input", {
+    type: "number",
+    min: "1",
+    step: "1",
+    value: String(seasonPick.pageIs),
+    disabled: busy,
+    oninput: (e) => {
+      seasonPick.pageIs = e.target.value;
+    },
+  });
+  const save = () =>
+    act(async () => {
+      const res = await send({
+        type: "addSeason",
+        key: s.baseKey,
+        malId: seasonPick.id,
+        pageEpisode: s.siteEpisode,
+        pageIs: Number(seasonPick.pageIs),
+      });
+      if (res.ok) seasonPick = null;
+      return res;
+    });
+  return [
+    el("p", {}, "This page is episode ", input, ` of ${seasonPick.title}.`),
+    el("div", { className: "row" },
+      button("Save", save, { className: "primary" }),
+      button("Cancel", cancelSeason),
+    ),
+  ];
+}
+
+function pastEndAction(s, total) {
+  const next = s.nextSeason;
+  return [
+    el("p", {
+      textContent: `Episode ${s.episode} is past the end of ${s.mapping.title} (${total} episodes). Is this the next season?`,
+    }),
+    ...(next
+      ? [el("div", { className: "row" },
+          button(`Use ${next.title}`, () => chooseSeason(s, next), { className: "primary" }),
+        )]
+      : []),
+    linkButton("Pick another anime", () => {
+      showSearch = false;
+      seasonPick = "search";
+      paint();
+    }),
+  ];
+}
+
 // One area that holds the single most useful action for this page.
 function mainAction({ s, key, episode, total, watched, hasEpisode, unclear, alreadyWatched }) {
   const setWatched = (episodes, force) => () =>
     act(() => send({ type: "setWatched", key, episodes, force }));
+  if (s.pastEnd) return pastEndAction(s, total);
   const noData = !s.anime;
   const status = s.anime?.listStatus?.status;
   if (!noData && isPaused(status)) {
@@ -287,9 +371,10 @@ function mainAction({ s, key, episode, total, watched, hasEpisode, unclear, alre
 }
 
 function renderConfirmed(s) {
-  const { key, source } = s.parsed;
+  const { source } = s.parsed;
+  // The key, the episode and the counts are all for the part of the show this page is in.
+  const { key, episode } = s;
   const total = s.anime?.numEpisodes || s.mapping.numEpisodes || 0;
-  const { episode } = pickEpisode(s.parsed, total);
   const watched = s.anime?.listStatus?.num_episodes_watched ?? 0;
   // The background applies the change to the count as it is when the message arrives.
   const adjustWatched = (delta) => () => act(() => send({ type: "adjustWatched", key, delta }));
@@ -305,35 +390,54 @@ function renderConfirmed(s) {
       textContent: s.mapping.title,
     })),
     el("p", { textContent: `Watched ${watched} / ${total || "?"}` }),
+    ...(s.season.index > 0
+      ? [el("p", { className: "muted", textContent: `Episode ${s.siteEpisode} on this website.` })]
+      : []),
     noData
       ? el("p", { className: "muted", textContent: "List status: unknown" })
       : statusSelect(key, s.anime.listStatus, busy),
     ...(s.anime?.listStatus ? scoreSelect(key, s.anime.listStatus, busy) : []),
     ...(confirmingRemove && s.anime?.listStatus
       ? removeConfirm(s, key)
-      : [
-          ...mainAction({ s, key, episode, total, watched, hasEpisode, unclear, alreadyWatched }),
-          el(
-            "div",
-            { className: "row" },
-            button("−1", adjustWatched(-1), { disabled: busy || noData || watched <= 0 }),
-            button("+1", adjustWatched(1), { disabled: busy || noData }),
-          ),
-        ]),
+      : seasonPick
+        ? seasonFlow(s)
+        : [
+            ...mainAction({ s, key, episode, total, watched, hasEpisode, unclear, alreadyWatched }),
+            el(
+              "div",
+              { className: "row" },
+              button("−1", adjustWatched(-1), { disabled: busy || noData || watched <= 0 }),
+              button("+1", adjustWatched(1), { disabled: busy || noData }),
+            ),
+          ]),
     ...(source === "none"
       ? [el("p", { className: "muted", textContent: "This site can't be tracked automatically." })]
       : []),
-    showSearch
-      ? searchBox(key)
-      : el("button", {
-          type: "button",
-          className: "link",
-          textContent: "Wrong anime?",
-          onclick: () => {
-            showSearch = true;
-            paint();
-          },
-        }),
+    ...(showSearch ? [searchBox(key)] : []),
+    el(
+      "div",
+      { className: "links" },
+      ...(showSearch
+        ? []
+        : [
+            linkButton("Wrong anime?", () => {
+              showSearch = true;
+              paint();
+            }),
+          ]),
+      ...(!seasonPick && s.siteEpisode != null && s.siteEpisode > s.season.from && !s.pastEnd
+        ? [
+            linkButton("New season from this episode?", () => {
+              showSearch = false;
+              seasonPick = "search";
+              paint();
+            }),
+          ]
+        : []),
+      ...(s.season.index > 0 && s.season.index === s.season.count - 1
+        ? [linkButton("Undo the season split", () => act(() => send({ type: "removeSeason", key: s.baseKey })))]
+        : []),
+    ),
   ];
 }
 
@@ -453,7 +557,9 @@ async function copyDetails(s) {
     title: tabTitle,
     parsed: s.parsed,
     outcome: s.outcome,
-    total: s.anime?.numEpisodes || s.mapping?.numEpisodes || 0,
+    total: s.siteLimit ?? 0,
+    season: s.season,
+    siteEpisode: s.siteEpisode,
   });
   try {
     await writeClipboard(text);
@@ -472,8 +578,7 @@ async function copyDetails(s) {
 }
 
 function readLine(s) {
-  const total = s.anime?.numEpisodes || s.mapping?.numEpisodes || 0;
-  const { episode, fromTitle } = pickEpisode(s.parsed, total);
+  const { episode, fromTitle } = pickEpisode(s.parsed, s.siteLimit ?? 0);
   if (episode === null || episode === undefined) return "Read from this page: no episode number";
   return `Read from this page: episode ${episode} (from the ${fromTitle ? "tab title" : "address"})`;
 }
