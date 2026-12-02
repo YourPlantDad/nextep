@@ -881,3 +881,127 @@ test("other commands do nothing", async () => {
   await settle();
   assert.equal(env.mal.requests.length, 0);
 });
+
+// Shows that count through seasons: a 12-episode anime and its 13-episode sequel.
+const SEQUEL_KEY = `${KEY}#2`;
+const SEASON_ANIME = (sequelWatched) => [
+  { id: 1, title: "My Show", num_episodes: 12, related: [{ id: 2, relation_type: "sequel" }] },
+  {
+    id: 2,
+    title: "My Show 2",
+    num_episodes: 13,
+    ...(sequelWatched == null ? {} : { list: { status: "watching", num_episodes_watched: sequelWatched } }),
+  },
+];
+const SEQUEL = { malId: 2, title: "My Show 2", numEpisodes: 13, confirmed: true, candidates: [] };
+const splitStorage = () => ({
+  mappings: {
+    [KEY]: { ...CONFIRMED, seasons: [{ from: 13, offset: 12, key: SEQUEL_KEY }] },
+    [SEQUEL_KEY]: SEQUEL,
+  },
+});
+const sequelRequests = (env) => env.mal.requests.filter((r) => r.path === "/v2/anime/2" && r.method === "GET");
+const getState = (env, n) => env.send({ type: "getState", url: watchUrl(n), title: "" });
+
+test("getState on a page past the end asks the past-the-end question with the sequel", async () => {
+  const env = await boot({ anime: SEASON_ANIME(), storage: seedMapping() });
+  const state = await getState(env, 14);
+  assert.equal(state.pastEnd, true);
+  assert.equal(state.pageIs, 2);
+  assert.equal(state.siteEpisode, 14);
+  assert.deepEqual(state.nextSeason, { id: 2, title: "My Show 2", numEpisodes: 13 });
+  assert.equal((await getState(env, 12)).pastEnd, undefined);
+});
+
+test("a failed sequel lookup gives no suggestion and no error", async () => {
+  const env = await boot({ anime: SEASON_ANIME(), storage: seedMapping() });
+  env.mal.failNext("GET", /\/v2\/anime\/2$/, 500);
+  const state = await getState(env, 14);
+  assert.equal(state.pastEnd, true);
+  assert.equal(state.nextSeason, null);
+  assert.equal(state.apiError, undefined);
+});
+
+test("a second getState doesn't look up the sequel again", async () => {
+  const env = await boot({ anime: SEASON_ANIME(), storage: seedMapping() });
+  await getState(env, 14);
+  assert.equal(sequelRequests(env).length, 1);
+  const related = () => env.mal.requests.filter((r) => r.query.get("fields") === "related_anime").length;
+  assert.equal(related(), 1);
+  const again = await getState(env, 14);
+  assert.equal(again.nextSeason.id, 2);
+  assert.equal(sequelRequests(env).length, 1);
+  assert.equal(related(), 1);
+});
+
+test("a failed sequel lookup is tried again next time", async () => {
+  const env = await boot({ anime: SEASON_ANIME(), storage: seedMapping() });
+  env.mal.failNext("GET", /\/v2\/anime\/2$/, 500);
+  assert.equal((await getState(env, 14)).nextSeason, null);
+  assert.equal((await getState(env, 14)).nextSeason.id, 2);
+});
+
+test("addSeason and removeSeason messages change the split", async () => {
+  const env = await boot({ anime: SEASON_ANIME(), storage: seedMapping({ pendingEpisode: 13 }) });
+  const added = await env.send({ type: "addSeason", key: KEY, malId: 2, pageEpisode: 14, pageIs: 2 });
+  assert.equal(added.ok, true, added.error);
+  assert.deepEqual(env.data.mappings[KEY].seasons, [{ from: 13, offset: 12, key: SEQUEL_KEY }]);
+  assert.equal(env.data.mappings[KEY].pendingEpisode, undefined);
+  assert.equal(env.data.mappings[SEQUEL_KEY].malId, 2);
+  assert.deepEqual(env.mal.patches(), [
+    { path: "/v2/anime/2/my_list_status", form: { num_watched_episodes: "1", status: "watching" } },
+  ]);
+
+  const again = await env.send({ type: "addSeason", key: KEY, malId: 2, pageEpisode: 20, pageIs: 1 });
+  assert.equal(again.ok, false);
+  assert.match(again.error, /already used/);
+
+  const removed = await env.send({ type: "removeSeason", key: KEY });
+  assert.equal(removed.ok, true, removed.error);
+  assert.equal(env.data.mappings[KEY].seasons, undefined);
+  assert.equal(env.data.mappings[SEQUEL_KEY], undefined);
+  const none = await env.send({ type: "removeSeason", key: KEY });
+  assert.equal(none.ok, false);
+});
+
+test("getState on a page in the second season gives its key, both numbers and the season", async () => {
+  const env = await boot({ anime: SEASON_ANIME(1), storage: splitStorage() });
+  const state = await getState(env, 14);
+  assert.equal(state.key, SEQUEL_KEY);
+  assert.equal(state.baseKey, KEY);
+  assert.equal(state.siteEpisode, 14);
+  assert.equal(state.episode, 2);
+  assert.deepEqual(state.season, { index: 1, count: 2, from: 13, offset: 12 });
+  assert.equal(state.siteLimit, 25);
+  assert.equal(state.mapping.malId, 2);
+  assert.equal(state.pastEnd, undefined);
+
+  const first = await getState(env, 12);
+  assert.equal(first.key, KEY);
+  assert.equal(first.episode, 12);
+  assert.equal(first.season.index, 0);
+});
+
+test("the shortcut on a page in the second season writes the translated episode to the sequel", async () => {
+  const tab = page(watchUrl(14));
+  const env = await boot({ anime: SEASON_ANIME(1), storage: splitStorage(), tabs: [tab], windows: FOCUSED });
+  await pressShortcut(env);
+  assert.deepEqual(env.mal.patches(), [
+    { path: "/v2/anime/2/my_list_status", form: { num_watched_episodes: "2" } },
+  ]);
+  assert.equal(env.data.justRecorded.text, "Recorded episode 2.");
+});
+
+test("the badge is ? on a page past the end", async () => {
+  const tab = page(watchUrl(14));
+  const env = await boot({ anime: SEASON_ANIME(), storage: seedMapping(), tabs: [tab] });
+  await getState(env, 14);
+  assert.equal(env.lastBadge(1), "?");
+});
+
+test("the badge is end on the last episode of the second season", async () => {
+  const tab = page(watchUrl(25));
+  const env = await boot({ anime: SEASON_ANIME(12), storage: splitStorage(), tabs: [tab] });
+  await getState(env, 25);
+  assert.equal(env.lastBadge(1), "end");
+});

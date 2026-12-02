@@ -124,19 +124,29 @@ const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 // A fake fetch over an in-memory MyAnimeList. anime: [{id, title, num_episodes, list?}] where
-// list is {status, num_episodes_watched} or absent when the show is not on the list.
+// list is {status, num_episodes_watched} or absent when the show is not on the list. related is
+// [{id, relation_type}], returned only when a request asks for the related_anime field.
 export function createMal({ anime = [], userName = "ExampleUser" } = {}) {
   const model = new Map(anime.map((a) => [a.id, structuredClone(a)]));
   const requests = [];
   const failures = [];
 
-  const node = (a) => ({
+  const node = (a, fields = "") => ({
     id: a.id,
     title: a.title,
     media_type: a.media_type ?? "tv",
     num_episodes: a.num_episodes ?? 0,
     alternative_titles: { synonyms: [], en: "" },
     ...(a.list ? { my_list_status: { ...a.list } } : {}),
+    ...(fields.split(",").includes("related_anime")
+      ? {
+          related_anime: (a.related ?? []).map((r) => ({
+            node: { id: r.id, title: model.get(r.id)?.title ?? `Anime ${r.id}` },
+            relation_type: r.relation_type,
+            relation_type_formatted: r.relation_type,
+          })),
+        }
+      : {}),
   });
 
   async function fetch(input, init = {}) {
@@ -168,7 +178,7 @@ export function createMal({ anime = [], userName = "ExampleUser" } = {}) {
     const entry = m && model.get(Number(m[1]));
     if (!entry) return json({ error: "not_found" }, 404);
 
-    if (method === "GET" && !m[2]) return json(node(entry));
+    if (method === "GET" && !m[2]) return json(node(entry, url.searchParams.get("fields") ?? ""));
     if (method === "PATCH" && m[2]) {
       const list = entry.list ?? { status: "plan_to_watch", num_episodes_watched: 0 };
       if (form.has("status")) list.status = form.get("status");
