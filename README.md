@@ -14,7 +14,7 @@ NextEp remembers the last episode you opened for each show. When a page goes fro
 - Automatic updates never lower your count. If MyAnimeList already shows N or more, nothing is written.
 - The status is set to "watching" if the anime isn't on your list yet or is on plan to watch. It's set to "completed" when the count reaches the total number of episodes.
 - If the anime is on hold or dropped, NextEp doesn't change that. It remembers the highest episode it would have recorded, and the popup offers a button to pick the show back up.
-- If the episode number is higher than MyAnimeList's total, nothing is written. The site probably numbers episodes differently.
+- If the episode number is higher than MyAnimeList's total, nothing is written. The site probably numbers episodes differently, or counts several seasons as one (see "Websites that count seasons as one").
 - NextEp doesn't run in private windows.
 - If MyAnimeList refuses requests or has trouble, NextEp waits before it tries again by itself, a minute at first and up to half an hour. The popup buttons keep working.
 
@@ -101,7 +101,18 @@ The shortcut Alt+Shift+W does what "Mark episode N watched" does for the page in
 
 When an episode is recorded, the toolbar badge shows `✓` on that page. NextEp also opens the popup for a moment with "Recorded episode N." and closes it after four seconds. Move the pointer over it or press a key to keep it open. This needs Firefox 149 or later and a focused window. Older versions just show the badge.
 
-The other badge texts are `?` when the anime isn't confirmed, `!` when you're not signed in, `II` when the anime is on hold or dropped, and `end` when the page is the last episode and your list isn't completed. The `II` and `end` badges go by what NextEp last read from MyAnimeList, so they can be a little out of date.
+The other badge texts are `?` when the anime isn't confirmed or the page's episode is past the end of the anime, `!` when you're not signed in, `II` when the anime is on hold or dropped, and `end` when the page is the last episode and your list isn't completed. The `II` and `end` badges go by what NextEp last read from MyAnimeList, so they can be a little out of date.
+
+## Websites that count seasons as one
+
+Some websites number episodes straight through several seasons. A show can have episodes 1 to 25 on the website while MyAnimeList has two anime of 12 and 13 episodes. When a page's episode is past the end of the matched anime, the popup says so and asks if this is the next season.
+
+- If MyAnimeList lists a sequel, a button named after it picks it. "Pick another anime" lets you search instead.
+- NextEp then asks which episode of that anime the page is. The number field starts with a guess based on where the first anime ends. Change it if it's wrong, then click "Save".
+- From then on, episodes from that point are recorded on the new anime, counted from its own episode 1. The episode that was waiting is recorded right away. Under the count the popup shows the website's own number, like "Episode 14 on this website."
+- Each season has its own status, score and `−1` and `+1` buttons.
+
+"New season from this episode?", next to "Wrong anime?", starts the same steps on any page. Use it when MyAnimeList doesn't know the total of the first anime, so NextEp can't tell on its own where it ends. "Undo the season split" takes off the last season. Picking another anime for the first season removes all the splits.
 
 ## Settings
 
