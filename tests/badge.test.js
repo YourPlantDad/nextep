@@ -68,3 +68,24 @@ test("the check mark loses to ! ? and II and beats end", () => {
   assert.equal(badge({ mapping: { ...m, paused: "on_hold" }, episode: 12 }), "II");
   assert.equal(badge({ mapping: m, episode: 12 }), "✓");
 });
+
+test("a page past the end of the anime shows ?", () => {
+  assert.equal(badge({ episode: 14 }), "?");
+  assert.equal(badge({ episode: 14, listEpisode: 13 }), "?");
+  assert.equal(badge({ episode: 14, listEpisode: 12 }), "end");
+  assert.equal(badge({ episode: 14, mapping: mapping({ numEpisodes: 0 }) }), "");
+  assert.equal(badge({ episode: 14, listEpisode: null }), "");
+});
+
+test("the check mark beats ? for a page past the end, and II beats both", () => {
+  const lastRecorded = { pageEpisode: 14, count: 1, at: 1 };
+  assert.equal(badge({ episode: 14, mapping: mapping({ lastRecorded }) }), "✓");
+  assert.equal(badge({ episode: 14, mapping: mapping({ paused: "on_hold", lastRecorded }) }), "II");
+});
+
+test("end uses the episode counted in the mapping's anime", () => {
+  const part2 = mapping({ numEpisodes: 13 });
+  assert.equal(badge({ mapping: part2, episode: 25, listEpisode: 13 }), "end");
+  assert.equal(badge({ mapping: part2, episode: 24, listEpisode: 12 }), "");
+  assert.equal(badge({ mapping: part2, episode: 26, listEpisode: 14 }), "?");
+});

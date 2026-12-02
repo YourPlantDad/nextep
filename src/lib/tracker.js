@@ -1,6 +1,7 @@
 import { candidateQueries, exactMatches, truncateQuery, usableTitleName } from "./title-match.js";
 import { computeUpdate, isPaused, LIST_STATUSES } from "./progress.js";
 import { pickEpisode } from "./url-parser.js";
+import { listEpisode, partFor, planNewPart, seasonKey, siteEnd } from "./seasons.js";
 
 const SEARCH_FIELDS = "alternative_titles,num_episodes,media_type,start_season";
 const DETAIL_FIELDS = "num_episodes,my_list_status,alternative_titles,media_type";
@@ -117,7 +118,7 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
     await store.setMapping(key, next);
   }
 
-  async function applyProgressNow(malId, n, { force = false, silent = false, key, pageEpisode, context } = {}) {
+  async function applyProgressNow(malId, n, { force = false, silent = false, key, recordedKey = key, pageEpisode, context } = {}) {
     const node = await api.details(malId, "num_episodes,my_list_status");
     const numEpisodes = node.num_episodes ?? 0;
     const title = node.title ?? `Anime ${malId}`;
@@ -145,10 +146,11 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
     });
     const count = plan.body.num_watched_episodes ?? current?.num_episodes_watched ?? 0;
     if (!silent) {
-      if (key && pageEpisode != null) {
-        const mapping = await store.getMapping(key);
+      // The check mark belongs to the part the page is in, which can differ from the one written.
+      if (recordedKey && pageEpisode != null) {
+        const mapping = await store.getMapping(recordedKey);
         if (mapping) {
-          await store.setMapping(key, { ...mapping, lastRecorded: { pageEpisode, count, at: now() } });
+          await store.setMapping(recordedKey, { ...mapping, lastRecorded: { pageEpisode, count, at: now() } });
         }
       }
       await emit({
@@ -252,7 +254,88 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
       }
       return { pending: true };
     }
-    return applyProgressNow(mapping.malId, n, { key, ...extra });
+    // n is a site episode. The write goes to the anime of the part it belongs to.
+    const part = partFor(key, mapping, n);
+    const record = part.index > 0 ? await store.getMapping(part.key) : mapping;
+    if (!record?.malId) throw new Error("A season of this show is missing. Undo the season split.");
+    const result = await applyProgressNow(record.malId, listEpisode(n, part), {
+      key: part.key,
+      recordedKey: extra.pageEpisode != null ? partFor(key, mapping, extra.pageEpisode).key : part.key,
+      ...extra,
+    });
+    // Past the end of the last part. The episode waits for a season to be added.
+    if (result.skip === "exceeds-total" && part.index === (mapping.seasons?.length ?? 0)) {
+      const latest = await store.getMapping(key);
+      await store.setMapping(key, { ...latest, pendingEpisode: Math.max(latest.pendingEpisode ?? 0, n) });
+    }
+    return result;
+  }
+
+  // The highest site episode the show's known parts cover, 0 when unknown.
+  async function siteLimitNow(mapping) {
+    if (!mapping?.malId) return 0;
+    const parts = [{ offset: 0, numEpisodes: mapping.numEpisodes ?? 0 }];
+    for (const season of mapping.seasons ?? []) {
+      const record = await store.getMapping(season.key);
+      parts.push({ offset: season.offset, numEpisodes: record?.numEpisodes ?? 0 });
+    }
+    return siteEnd(parts);
+  }
+
+  async function addSeasonNow(baseKey, { malId, pageEpisode, pageIs }) {
+    const base = await store.getMapping(baseKey);
+    if (!base?.malId || !base.confirmed) throw new Error("Pick the anime for this show first.");
+    if (!Number.isInteger(malId) || !Number.isInteger(pageEpisode) || pageEpisode < 1) {
+      throw new Error("That season can't be added from this page.");
+    }
+    const seasons = base.seasons ?? [];
+    const plan = planNewPart({ parts: [{ from: 1, offset: 0 }, ...seasons], pageEpisode, pageIs });
+    if (plan.error) throw new Error(plan.error);
+    const used = [base.malId];
+    for (const season of seasons) used.push((await store.getMapping(season.key))?.malId);
+    if (used.includes(malId)) throw new Error("That anime is already used for this show.");
+    const node = await api.details(malId, DETAIL_FIELDS);
+    const key = seasonKey(baseKey, seasons.length + 2);
+    await store.setMapping(key, {
+      malId: node.id,
+      title: node.title,
+      numEpisodes: node.num_episodes ?? 0,
+      confirmed: true,
+      candidates: [],
+    });
+    const current = node.my_list_status;
+    await recordList(key, current?.status, current?.num_episodes_watched ?? 0);
+    await store.setMapping(baseKey, { ...base, seasons: [...seasons, { ...plan, key }] });
+
+    // An episode that was skipped for being past the end can be recorded now.
+    const pending = (await store.getMapping(baseKey)).pendingEpisode;
+    let recorded = null;
+    if (pending != null && pending >= plan.from) {
+      recorded = await markWatched(baseKey, pending, { pageEpisode });
+    }
+    if (pending != null && recorded?.skip !== "exceeds-total") {
+      const latest = await store.getMapping(baseKey);
+      delete latest.pendingEpisode;
+      await store.setMapping(baseKey, latest);
+      if (recorded) {
+        const old = await store.getOutcome(baseKey);
+        if (old?.code === "exceeds-total") {
+          await store.setOutcome(baseKey, { ...old, at: now(), ...stepResult(recorded) });
+        }
+      }
+    }
+    return { key, from: plan.from, offset: plan.offset, recorded };
+  }
+
+  // Takes off the last part and its mapping record.
+  async function removeSeasonNow(baseKey) {
+    const base = await store.getMapping(baseKey);
+    const seasons = base?.seasons ?? [];
+    if (seasons.length === 0) throw new Error("This show isn't split into seasons.");
+    const next = { ...base, seasons: seasons.slice(0, -1) };
+    if (next.seasons.length === 0) delete next.seasons;
+    await store.setMapping(baseKey, next);
+    await store.deleteMapping(seasons.at(-1).key);
   }
 
   // trigger says what changed: "url" is a bare address change, "title" is a loaded or
@@ -324,8 +407,7 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
     }
 
     const known = await store.getMapping(key);
-    const total = known?.malId ? (known.numEpisodes ?? 0) : 0;
-    const picked = pickEpisode(parsed, total);
+    const picked = pickEpisode(parsed, await siteLimitNow(known));
     const { episode, fromTitle } = picked;
     if (episode === null || episode === undefined) {
       // Unknown episode: record nothing, but the title can still name the show.
@@ -385,6 +467,9 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
   async function selectMappingNow(key, malId) {
     const node = await api.details(malId, DETAIL_FIELDS);
     const existing = await store.getMapping(key);
+    // Another anime for the show makes the split meaningless. Another one for a part only
+    // changes that part.
+    for (const season of existing?.seasons ?? []) await store.deleteMapping(season.key);
     await store.setMapping(key, {
       malId: node.id,
       title: node.title,
@@ -392,7 +477,9 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
       confirmed: true,
       candidates: [],
     });
-    if (existing?.pendingEpisode) {
+    // A confirmed show can hold a pending episode too, one that was past the end of its anime.
+    // That one belongs to the old anime, so only the pick-the-right-anime-first flow uses it.
+    if (existing?.pendingEpisode && (!existing.confirmed || existing.malId === null)) {
       const result = await applyProgressNow(node.id, existing.pendingEpisode, { key, silent: true });
       // The page was waiting for this choice, so its result is known now.
       const old = await store.getOutcome(key);
@@ -417,6 +504,11 @@ export function createTracker({ store, api, emit: rawEmit = () => {}, now = Date
       enqueue(() => ensureMappingNow(key, slug, titleName)),
     applyProgress: (malId, n, options) => enqueue(() => applyProgressNow(malId, n, options)),
     selectMapping: (key, malId) => enqueue(() => selectMappingNow(key, malId)),
+    // Records a site episode on the anime of the part it belongs to.
+    markEpisode: (key, n, options) => enqueue(() => markWatched(key, n, options)),
+    addSeason: (key, options) => enqueue(() => addSeasonNow(key, options)),
+    removeSeason: (key) => enqueue(() => removeSeasonNow(key)),
+    siteLimit: (mapping) => siteLimitNow(mapping),
     resume: (key, episode) => enqueue(() => resumeNow(key, episode)),
     adjustWatched: (key, delta) => enqueue(() => adjustWatchedNow(key, delta)),
     clearListState: () => enqueue(() => store.clearListState()),

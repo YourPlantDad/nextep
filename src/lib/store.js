@@ -44,6 +44,11 @@ export function createStore(area) {
     },
     getMapping: (key) => readMap("mappings", key),
     setMapping: (key, mapping) => writeMap("mappings", key, mapping),
+    async deleteMapping(key) {
+      const map = (await read("mappings")) ?? {};
+      delete map[key];
+      await storage().set({ mappings: map });
+    },
     getLastSeen: (key) => readMap("lastSeen", key),
     setLastSeen: (key, value) => writeMap("lastSeen", key, value),
     async clearLastSeen(key) {
