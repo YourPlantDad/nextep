@@ -1,4 +1,4 @@
-// The two demo shows and the pure functions that turn pages into episodes and back.
+// The demo shows and the pure functions that turn pages into episodes and back.
 // There is no DOM code here, so Node can import this file in a test.
 
 // "path" shows have the episode number in the address (watch/<slug>/ep-<n>/).
@@ -6,6 +6,7 @@
 export const SHOWS = [
   { name: "Death Parade", slug: "death-parade", total: 12, shape: "path" },
   { name: "Cowboy Bebop", slug: "cowboy-bebop-1", total: 26, shape: "title" },
+  { name: "Mob Psycho 100", slug: "mob-psycho-100", total: 25, shape: "path" },
 ];
 
 export const SITE_NAME = "NextEp demo";
